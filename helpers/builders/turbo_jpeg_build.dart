@@ -46,6 +46,7 @@ final class TurboJpegBuild extends LibBuilder {
           versionTag: defines.version,
           androidSdkRoot: defines.androidSdkRoot,
           androidNdkRoot: defines.androidNdkRoot,
+          apiLevel: defines.androidApiLevel ?? 21,
         );
         break;
       default:
@@ -89,7 +90,7 @@ final class TurboJpegBuild extends LibBuilder {
 
     final url = Uri.parse(defines.downloadUrl);
     final tmpTar = File(p.join(ws.path, 'cache', 'libjpeg-turbo-${defines.version}.tar.gz'));
-    await downloadTo(tmpTar, url);
+    await downloadTo(tmpTar, url, expectedSha256: defines.downloadSha256);
     await extractTarGz(tmpTar, Directory(p.join(ws.path, 'src')));
 
     // Normalize extracted dirname

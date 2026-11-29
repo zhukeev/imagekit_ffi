@@ -363,6 +363,44 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     final yP = copyToNative(y, len: ySize);
     final uP = copyToNative(u, len: uSize);
     final vP = copyToNative(v, len: vSize);
+    try {
+      return _compressPlanes(yP, yStride, uP, uStride, vP, vStride, width, height, quality, flags);
+    } finally {
+      freeAll([yP, uP, vP]);
+    }
+  }
+
+  /// Planar **YUV420** → JPEG from native pointers (zero-copy ingest).
+  ///
+  /// The caller owns the pointed-to memory, which must stay valid for the
+  /// duration of the call. Strides are in bytes, so strided source planes
+  /// (e.g. a camera ring buffer) can be passed directly without repacking.
+  Uint8List compressFromYuv420PlanesPtr(
+    ffi.Pointer<ffi.Uint8> y,
+    int yStride,
+    ffi.Pointer<ffi.Uint8> u,
+    int uStride,
+    ffi.Pointer<ffi.Uint8> v,
+    int vStride,
+    int width,
+    int height, {
+    int quality = 90,
+    int flags = Flags.fastDct,
+  }) =>
+      _compressPlanes(y, yStride, u, uStride, v, vStride, width, height, quality, flags);
+
+  Uint8List _compressPlanes(
+    ffi.Pointer<ffi.Uint8> yP,
+    int yStride,
+    ffi.Pointer<ffi.Uint8> uP,
+    int uStride,
+    ffi.Pointer<ffi.Uint8> vP,
+    int vStride,
+    int width,
+    int height,
+    int quality,
+    int flags,
+  ) {
     final outPtr = cstr.calloc<ffi.Pointer<ffi.Uint8>>();
     final outLen = cstr.calloc<ffi.Int64>();
     final err = allocBuf();
@@ -370,7 +408,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     final enc = _tjx_init_compress(err, errCap);
     if (enc == ffi.nullptr) {
       final msg = readCString(err);
-      freeAll([yP, uP, vP, outPtr, outLen, err]);
+      freeAll([outPtr, outLen, err]);
       throw TurboJpegException(-100, 'tjx_init_compress failed: $msg');
     }
 
@@ -405,7 +443,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       return copy;
     } finally {
       _tjx_destroy(enc);
-      freeAll([yP, uP, vP, outPtr, outLen, err]);
+      freeAll([outPtr, outLen, err]);
     }
   }
 

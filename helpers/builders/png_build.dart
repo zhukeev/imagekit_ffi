@@ -49,6 +49,7 @@ final class PngBuild extends LibBuilder {
           versionTag: defines.version,
           androidSdkRoot: defines.androidSdkRoot,
           androidNdkRoot: defines.androidNdkRoot,
+          apiLevel: defines.androidApiLevel ?? 21,
           extraDefs: extraDefs,
         );
         break;
@@ -94,7 +95,7 @@ final class PngBuild extends LibBuilder {
 
     final url = Uri.parse(defines.downloadUrl);
     final tmpTar = File(p.join(ws.path, 'cache', 'libpng-${defines.version}.tar.gz'));
-    await downloadTo(tmpTar, url);
+    await downloadTo(tmpTar, url, expectedSha256: defines.downloadSha256);
     await extractTarGz(tmpTar, Directory(p.join(ws.path, 'src')));
 
     // Normalize extracted dirname

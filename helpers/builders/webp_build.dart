@@ -59,6 +59,7 @@ final class WebpBuild extends LibBuilder {
           versionTag: defines.version,
           androidSdkRoot: defines.androidSdkRoot,
           androidNdkRoot: defines.androidNdkRoot,
+          apiLevel: defines.androidApiLevel ?? 21,
           extraDefs: extraDefs,
         );
         break;
@@ -77,7 +78,7 @@ final class WebpBuild extends LibBuilder {
     final libs = <String>['webp', 'sharpyuv'];
 
     if (input.config.code.targetOS == OS.android || input.config.code.targetOS == OS.linux) {
-      // pow() живёт в libm
+      // pow() lives in libm
       libs.add('m');
     }
 
@@ -113,7 +114,7 @@ final class WebpBuild extends LibBuilder {
     final url = Uri.parse(defines.downloadUrl);
     final cache = Directory(p.join(ws.path, 'cache'))..createSync(recursive: true);
     final tar = File(p.join(cache.path, 'libwebp-${defines.version}.tar.gz'));
-    await downloadTo(tar, url);
+    await downloadTo(tar, url, expectedSha256: defines.downloadSha256);
     await extractTarGz(tar, srcRoot);
 
     final extractedTop = Directory(

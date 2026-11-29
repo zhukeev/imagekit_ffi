@@ -4,14 +4,18 @@ import 'package:hooks/hooks.dart';
 /// Generic source descriptor shared by all libraries.
 sealed class LibSource {
   const LibSource();
-  factory LibSource.download({required String url}) = _LibDownload;
+  factory LibSource.download({required String url, String? sha256}) = _LibDownload;
   factory LibSource.vendored({required String path}) = _LibVendored;
   const factory LibSource.system() = _LibSystem;
 }
 
 class _LibDownload extends LibSource {
   final String url;
-  const _LibDownload({required this.url});
+
+  /// Expected SHA-256 of the downloaded tarball (hex, lowercase). Verified
+  /// after download when non-null.
+  final String? sha256;
+  const _LibDownload({required this.url, this.sha256});
 }
 
 class _LibVendored extends LibSource {
@@ -34,7 +38,9 @@ class LibDefines {
     Set<String>? skipPlatforms,
     this.androidSdkRoot,
     this.androidNdkRoot,
+    this.androidApiLevel,
     this.tarballUri,
+    this.tarballSha256,
   }) : skipPlatforms = skipPlatforms ?? const {};
 
   /// Library version string (e.g. "3.1.2").
@@ -49,6 +55,13 @@ class LibDefines {
 
   /// Optional explicit tarball URI override from user_defines.
   final String? tarballUri;
+
+  /// Optional expected SHA-256 (hex) for the downloaded tarball. Used when
+  /// the source doesn't carry its own digest.
+  final String? tarballSha256;
+
+  /// Optional Android API level for cross builds (default 21).
+  final int? androidApiLevel;
 
   /// Optional explicit enable/disable override from user_defines.
   final bool enabled;
@@ -70,6 +83,12 @@ class LibDefines {
   String get downloadUrl => switch (source) {
     _LibDownload d => d.url,
     _ => tarballUri ?? defaultUrlBuilder(version),
+  };
+
+  /// Expected SHA-256 for the effective download, or null to skip verification.
+  String? get downloadSha256 => switch (source) {
+    _LibDownload d => d.sha256 ?? tarballSha256,
+    _ => tarballSha256,
   };
 
   bool isEnabledForOs(OS targetOs) {
@@ -177,11 +196,30 @@ class LibDefines {
       if (url == null || url.isEmpty) {
         throw StateError('user_defines.$ctxKey.source.download.url is required.');
       }
-      return LibSource.download(url: url);
+      final sha = (dl['sha256'] as String?)?.trim();
+      return LibSource.download(url: url, sha256: (sha == null || sha.isEmpty) ? null : sha);
     }
 
     // Default to system if structure is unknown.
     return const LibSource.system();
+  }
+
+  /// Parse an optional expected tarball digest from a codec block. Accepts
+  /// `sha256` or `tarball_sha256`.
+  static String? parseTarballSha256(Map<String, dynamic> codecBlock) {
+    for (final key in ['sha256', 'tarball_sha256']) {
+      final v = (codecBlock[key] as String?)?.trim();
+      if (v != null && v.isNotEmpty) return v;
+    }
+    return null;
+  }
+
+  /// Parse an optional `api_level` from a codec's `android` block.
+  static int? parseAndroidApiLevel(Map<String, dynamic> androidBlock) {
+    final v = androidBlock['api_level'];
+    if (v is int) return v;
+    if (v is String) return int.tryParse(v.trim());
+    return null;
   }
 
   static Set<String> parseSkipPlatforms(Map<String, dynamic> codecBlock) {
