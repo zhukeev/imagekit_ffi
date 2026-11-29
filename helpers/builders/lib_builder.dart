@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:code_assets/code_assets.dart';
+import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
@@ -13,7 +14,6 @@ abstract class LibBuilder {
   LibBuilder(this.input, this.output, {required String logTag})
     : logger = Logger(logTag)
         ..onRecord.listen((r) {
-          print(r.message);
           stdout.writeln(r.message);
         });
 
@@ -41,7 +41,7 @@ abstract class LibBuilder {
 
   /* ---------------------------- Networking/IO ----------------------------- */
 
-  Future<File> downloadTo(File dst, Uri url) async {
+  Future<File> downloadTo(File dst, Uri url, {String? expectedSha256}) async {
     logger.info('Downloading $url → ${dst.path}');
     dst.parent.createSync(recursive: true);
     final client = HttpClient();
@@ -53,6 +53,19 @@ abstract class LibBuilder {
     final sink = dst.openWrite();
     await res.pipe(sink);
     await sink.close();
+
+    if (expectedSha256 != null && expectedSha256.isNotEmpty) {
+      final actual = sha256.convert(await dst.readAsBytes()).toString();
+      if (actual.toLowerCase() != expectedSha256.toLowerCase()) {
+        try {
+          await dst.delete();
+        } catch (_) {}
+        throw StateError(
+          'SHA-256 mismatch for $url\n  expected: $expectedSha256\n  actual:   $actual',
+        );
+      }
+      logger.info('SHA-256 verified for ${dst.path}');
+    }
     return dst;
   }
 
@@ -298,10 +311,9 @@ abstract class LibBuilder {
     required String versionTag,
     required String? androidSdkRoot,
     required String? androidNdkRoot,
+    int apiLevel = 21,
     List<String> extraDefs = const [],
   }) async {
-    print('buildAndroidStatic: input.config  ${input.config.json}');
-
     final cc = (input.json['config'] as Map?)?['extensions']?['code_assets']?['c_compiler'];
 
     final ccPath = (cc is Map) ? (cc['cc'] as String?) : null;
@@ -328,7 +340,7 @@ abstract class LibBuilder {
     final ndk = android.ndkRoot!;
 
     final abi = abiForAndroid(input.config.code.targetArchitecture);
-    final api = 21;
+    final api = apiLevel;
     final tag = '$abi-$versionTag';
     final build = Directory(p.join(ws.path, 'build', 'android-$tag'))..createSync(recursive: true);
     final install = Directory(p.join(ws.path, 'install', 'android-$tag'))..createSync(recursive: true);
