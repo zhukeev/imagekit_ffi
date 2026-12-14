@@ -310,8 +310,9 @@ abstract class LibBuilder {
       final prompt = cc.windows.developerCommandPrompt;
       if (prompt != null) {
         final script = p.fromUri(prompt.script);
-        if (File(script).existsSync())
+        if (File(script).existsSync()) {
           return (script: script, args: prompt.arguments);
+        }
       }
     }
 

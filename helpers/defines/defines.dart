@@ -102,8 +102,9 @@ class LibDefines {
     final src = source;
     if (src is _LibDownload && src.sha256 != null) return src.sha256;
     if (tarballSha256 != null) return tarballSha256;
-    if (pinnedSha256 != null && downloadUrl == defaultUrlBuilder(version))
+    if (pinnedSha256 != null && downloadUrl == defaultUrlBuilder(version)) {
       return pinnedSha256;
+    }
     return null;
   }
 
