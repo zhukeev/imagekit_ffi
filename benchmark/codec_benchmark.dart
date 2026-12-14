@@ -37,6 +37,7 @@ void main(List<String> args) {
     'imagekit webp q90': WebpKit(),
     'imagekit qoi': QoiCodec(),
     'imagekit bmp': BmpCodec(),
+    'imagekit tiff deflate': TiffCodec(),
   };
   for (final MapEntry(key: name, value: codec) in codecs.entries) {
     late Uint8List encoded;

@@ -8,4 +8,5 @@ export 'src/webp/webp.dart';
 export 'src/bmp/bmp.dart' show BmpCodec, BmpException;
 export 'src/qoi/qoi.dart' show QoiCodec, QoiException;
 export 'src/gif/gif.dart' show GifCodec, GifException;
+export 'src/tiff/tiff.dart' show TiffCodec, TiffCompression, TiffException;
 export 'src/core/rgba_transform.dart' show transformRgba;

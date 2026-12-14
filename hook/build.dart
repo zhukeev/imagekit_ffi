@@ -7,6 +7,7 @@ import '../helpers/builders/png_build.dart';
 import '../helpers/builders/webp_build.dart';
 import '../helpers/builders/glue_build.dart';
 import '../helpers/builders/gif_build.dart';
+import '../helpers/builders/tiff_build.dart';
 
 Future<void> main(List<String> args) => build(args, (input, output) async {
   hierarchicalLoggingEnabled = true;
@@ -45,7 +46,14 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
     log.info('gif glue built');
   }
 
-  // 5) codecs that are only our own C code
+  // 5) libtiff (+ zlib)
+  final tiff = TiffBuild(input, output);
+  if (tiff.defines.isEnabledForOs(os)) {
+    await tiff.runBuild();
+    log.info('tiff glue built');
+  }
+
+  // 6) codecs that are only our own C code
   for (final glue in [
     GlueBuild(
       input,
