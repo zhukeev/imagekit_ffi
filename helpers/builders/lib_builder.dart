@@ -351,7 +351,11 @@ abstract class LibBuilder {
     );
     const marker = '=====IMAGEKIT_VCVARS_ENV=====';
     try {
-      final quotedArgs = inv.args.map((a) => '"$a"').join(' ');
+      // vcvarsall copies %* into a `for /F ("...")` loop, so quoting a plain
+      // argument such as "x64" breaks its parsing. Quote only if needed.
+      final quotedArgs = inv.args
+          .map((a) => a.contains(' ') ? '"$a"' : a)
+          .join(' ');
       await batchFile.writeAsString(
         '@echo off\r\n'
         'call "${inv.script}" $quotedArgs\r\n'
@@ -444,6 +448,8 @@ abstract class LibBuilder {
     put('CommonProgramFiles', '$drive\\Program Files\\Common Files');
     put('CommonProgramFiles(x86)', '$drive\\Program Files (x86)\\Common Files');
     put('PROCESSOR_ARCHITECTURE', _hostProcessorArchitecture());
+    // Skip VS telemetry: it is slow and irrelevant inside a build hook.
+    env['VSCMD_SKIP_SENDTELEMETRY'] = '1';
 
     // vcvarsall calls reg.exe, where.exe and powershell from System32.
     final pathKey = env.keys.firstWhere(
