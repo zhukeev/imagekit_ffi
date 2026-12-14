@@ -47,7 +47,8 @@ abstract class LibBuilder {
 
   /* ---------------------------- Networking/IO ----------------------------- */
 
-  static String _sha256Of(File f) => sha256.convert(f.readAsBytesSync()).toString();
+  static String _sha256Of(File f) =>
+      sha256.convert(f.readAsBytesSync()).toString();
 
   /// Downloads [url] into [dst]. When [expectedSha256] is given the file is
   /// verified and deleted on mismatch.
@@ -75,7 +76,9 @@ abstract class LibBuilder {
         try {
           await dst.delete();
         } catch (_) {}
-        throw StateError('SHA-256 mismatch for $url\n  expected: $expectedSha256\n  actual:   $actual');
+        throw StateError(
+          'SHA-256 mismatch for $url\n  expected: $expectedSha256\n  actual:   $actual',
+        );
       }
       logger.info('SHA-256 verified for ${dst.path}');
     }
@@ -93,7 +96,9 @@ abstract class LibBuilder {
     for (final file in archive) {
       final outPath = p.normalize(p.join(root, file.name));
       if (!p.isWithin(root, outPath) && outPath != root) {
-        throw StateError('Refusing to extract "${file.name}" outside ${outDir.path}');
+        throw StateError(
+          'Refusing to extract "${file.name}" outside ${outDir.path}',
+        );
       }
       if (file.isFile) {
         final f = File(outPath)..parent.createSync(recursive: true);
@@ -122,7 +127,8 @@ abstract class LibBuilder {
     required String downloadUrl,
     String? sha256,
   }) async {
-    final srcRoot = Directory(p.join(ws.path, 'src'))..createSync(recursive: true);
+    final srcRoot = Directory(p.join(ws.path, 'src'))
+      ..createSync(recursive: true);
     final dst = Directory(p.join(srcRoot.path, dirName));
     final stampFile = File(p.join(srcRoot.path, '.$dirName.stamp'));
     final expectedStamp = vendoredPath != null
@@ -130,9 +136,13 @@ abstract class LibBuilder {
         : 'download:$downloadUrl#sha256=${sha256?.toLowerCase() ?? '-'}';
 
     if (dst.existsSync()) {
-      final stamp = stampFile.existsSync() ? stampFile.readAsStringSync().trim() : null;
+      final stamp = stampFile.existsSync()
+          ? stampFile.readAsStringSync().trim()
+          : null;
       if (stamp == expectedStamp) return dst.path;
-      logger.info('Re-staging $dirName (stamp ${stamp ?? 'missing'} != $expectedStamp)');
+      logger.info(
+        'Re-staging $dirName (stamp ${stamp ?? 'missing'} != $expectedStamp)',
+      );
       dst.deleteSync(recursive: true);
     }
     if (stampFile.existsSync()) stampFile.deleteSync();
@@ -145,10 +155,14 @@ abstract class LibBuilder {
       logger.info('Using vendored sources at ${from.path}');
       await copyTree(from, dst);
     } else {
-      final cache = Directory(p.join(ws.path, 'cache'))..createSync(recursive: true);
+      final cache = Directory(p.join(ws.path, 'cache'))
+        ..createSync(recursive: true);
       final tar = File(p.join(cache.path, '$dirName.tar.gz'));
       // Reuse a cached tarball only if it can be verified.
-      final cachedOk = tar.existsSync() && sha256 != null && _sha256Of(tar).toLowerCase() == sha256.toLowerCase();
+      final cachedOk =
+          tar.existsSync() &&
+          sha256 != null &&
+          _sha256Of(tar).toLowerCase() == sha256.toLowerCase();
       if (!cachedOk) {
         await downloadTo(tar, Uri.parse(downloadUrl), expectedSha256: sha256);
       }
@@ -158,7 +172,10 @@ abstract class LibBuilder {
       tmp.createSync(recursive: true);
       await extractTarGz(tar, tmp);
 
-      final entries = tmp.listSync().where((e) => !p.basename(e.path).startsWith('.')).toList();
+      final entries = tmp
+          .listSync()
+          .where((e) => !p.basename(e.path).startsWith('.'))
+          .toList();
       final Directory top;
       if (entries.length == 1 && entries.single is Directory) {
         top = entries.single as Directory;
@@ -192,7 +209,12 @@ abstract class LibBuilder {
     if (r.exitCode != 0) {
       stderr.write(r.stdout);
       stderr.write(r.stderr);
-      throw ProcessException('cmake', args, "Exit code: '${r.exitCode}'. See logs above.", r.exitCode);
+      throw ProcessException(
+        'cmake',
+        args,
+        "Exit code: '${r.exitCode}'. See logs above.",
+        r.exitCode,
+      );
     }
     final out = (r.stdout ?? '').toString().trim();
     if (out.isNotEmpty) logger.info(out);
@@ -206,7 +228,8 @@ abstract class LibBuilder {
 
   bool get _hostIsArm64 {
     final env = Platform.environment;
-    final arch = env['PROCESSOR_ARCHITEW6432'] ?? env['PROCESSOR_ARCHITECTURE'] ?? '';
+    final arch =
+        env['PROCESSOR_ARCHITEW6432'] ?? env['PROCESSOR_ARCHITECTURE'] ?? '';
     return arch.toUpperCase() == 'ARM64';
   }
 
@@ -231,14 +254,31 @@ abstract class LibBuilder {
   /// Locate a Visual Studio installation directory via vswhere or common paths.
   List<String> _vsInstallDirs() {
     final dirs = <String>[];
-    final pf86 = Platform.environment['ProgramFiles(x86)'] ?? r'C:\Program Files (x86)';
+    final pf86 =
+        Platform.environment['ProgramFiles(x86)'] ?? r'C:\Program Files (x86)';
     final pf = Platform.environment['ProgramFiles'] ?? r'C:\Program Files';
-    final vswhere = p.join(pf86, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+    final vswhere = p.join(
+      pf86,
+      'Microsoft Visual Studio',
+      'Installer',
+      'vswhere.exe',
+    );
     if (File(vswhere).existsSync()) {
       try {
-        final r = Process.runSync(vswhere, ['-latest', '-products', '*', '-property', 'installationPath']);
+        final r = Process.runSync(vswhere, [
+          '-latest',
+          '-products',
+          '*',
+          '-property',
+          'installationPath',
+        ]);
         if (r.exitCode == 0) {
-          dirs.addAll(const LineSplitter().convert(r.stdout as String).map((l) => l.trim()).where((l) => l.isNotEmpty));
+          dirs.addAll(
+            const LineSplitter()
+                .convert(r.stdout as String)
+                .map((l) => l.trim())
+                .where((l) => l.isNotEmpty),
+          );
         }
       } catch (e) {
         logger.fine('vswhere failed: $e');
@@ -247,7 +287,12 @@ abstract class LibBuilder {
     // Fallback: well-known locations ("18" is Visual Studio 2026).
     for (final base in [pf, pf86]) {
       for (final ver in ['18', '2022', '2019']) {
-        for (final ed in ['Community', 'Professional', 'Enterprise', 'BuildTools']) {
+        for (final ed in [
+          'Community',
+          'Professional',
+          'Enterprise',
+          'BuildTools',
+        ]) {
           dirs.add(p.join(base, 'Microsoft Visual Studio', ver, ed));
         }
       }
@@ -265,7 +310,9 @@ abstract class LibBuilder {
       final prompt = cc.windows.developerCommandPrompt;
       if (prompt != null) {
         final script = p.fromUri(prompt.script);
-        if (File(script).existsSync()) return (script: script, args: prompt.arguments);
+        if (File(script).existsSync()) {
+          return (script: script, args: prompt.arguments);
+        }
       }
     }
 
@@ -284,7 +331,9 @@ abstract class LibBuilder {
 
     final inv = _vcvarsInvocation();
     if (inv == null) {
-      logger.warning('Visual Studio developer prompt not found, using current environment');
+      logger.warning(
+        'Visual Studio developer prompt not found, using current environment',
+      );
       return Platform.environment;
     }
 
@@ -295,7 +344,10 @@ abstract class LibBuilder {
     logger.info('Running vcvars: ${inv.script} ${inv.args.join(' ')}');
 
     final batchFile = File(
-      p.join(Directory.systemTemp.path, 'imagekit_vcvars_${pid}_${DateTime.now().microsecondsSinceEpoch}.bat'),
+      p.join(
+        Directory.systemTemp.path,
+        'imagekit_vcvars_${pid}_${DateTime.now().microsecondsSinceEpoch}.bat',
+      ),
     );
     try {
       final quotedArgs = inv.args.map((a) => '"$a"').join(' ');
@@ -308,12 +360,16 @@ abstract class LibBuilder {
 
       final result = await Process.run('cmd.exe', ['/c', batchFile.path]);
       if (result.exitCode != 0) {
-        logger.warning('Failed to run vcvars (exit ${result.exitCode}): ${result.stderr}');
+        logger.warning(
+          'Failed to run vcvars (exit ${result.exitCode}): ${result.stderr}',
+        );
         return Platform.environment;
       }
 
       final env = <String, String>{};
-      for (final line in const LineSplitter().convert(result.stdout as String)) {
+      for (final line in const LineSplitter().convert(
+        result.stdout as String,
+      )) {
         final idx = line.indexOf('=');
         if (idx <= 0) continue;
         var key = line.substring(0, idx);
@@ -325,11 +381,15 @@ abstract class LibBuilder {
 
       final lib = env['LIB'];
       if (lib == null || lib.isEmpty) {
-        logger.warning('LIB not set after vcvars, environment may be incomplete');
+        logger.warning(
+          'LIB not set after vcvars, environment may be incomplete',
+        );
         return Platform.environment;
       }
 
-      logger.info('VS environment loaded (LIB: ${lib.length > 80 ? '${lib.substring(0, 80)}...' : lib})');
+      logger.info(
+        'VS environment loaded (LIB: ${lib.length > 80 ? '${lib.substring(0, 80)}...' : lib})',
+      );
       return _vsEnvCache[cacheKey] = env;
     } finally {
       try {
@@ -352,9 +412,19 @@ abstract class LibBuilder {
     return exe;
   }
 
-  Future<String> runAndRead(String exe, List<String> args, {String? cwd, Map<String, String>? env}) async {
+  Future<String> runAndRead(
+    String exe,
+    List<String> args, {
+    String? cwd,
+    Map<String, String>? env,
+  }) async {
     logger.info('> $exe ${args.join(' ')}');
-    final r = await Process.run(exe, args, workingDirectory: cwd, environment: env);
+    final r = await Process.run(
+      exe,
+      args,
+      workingDirectory: cwd,
+      environment: env,
+    );
     if (r.exitCode != 0) {
       final msg = StringBuffer()
         ..writeln('Process failed: $exe ${args.join(' ')}')
@@ -390,15 +460,30 @@ abstract class LibBuilder {
   }) {
     final os = input.config.code.targetOS;
     return switch (os) {
-      OS.macOS => buildMacStatic(srcDir: srcDir, ws: ws, versionTag: versionTag, extraDefs: extraDefs),
-      OS.linux => buildLinuxStatic(srcDir: srcDir, ws: ws, versionTag: versionTag, extraDefs: extraDefs),
+      OS.macOS => buildMacStatic(
+        srcDir: srcDir,
+        ws: ws,
+        versionTag: versionTag,
+        extraDefs: extraDefs,
+      ),
+      OS.linux => buildLinuxStatic(
+        srcDir: srcDir,
+        ws: ws,
+        versionTag: versionTag,
+        extraDefs: extraDefs,
+      ),
       OS.windows => buildWindowsStatic(
         srcDir: srcDir,
         ws: ws,
         versionTag: versionTag,
         extraDefs: [...extraDefs, ...windowsExtraDefs],
       ),
-      OS.iOS => buildIOSStatic(srcDir: srcDir, ws: ws, versionTag: versionTag, extraDefs: extraDefs),
+      OS.iOS => buildIOSStatic(
+        srcDir: srcDir,
+        ws: ws,
+        versionTag: versionTag,
+        extraDefs: extraDefs,
+      ),
       OS.android => buildAndroidStatic(
         srcDir: srcDir,
         ws: ws,
@@ -423,7 +508,9 @@ abstract class LibBuilder {
       Architecture.x64 => 'x64',
       Architecture.arm64 => 'ARM64',
       Architecture.ia32 => 'x86',
-      _ => throw UnsupportedError('Unsupported Windows arch: ${input.config.code.targetArchitecture}'),
+      _ => throw UnsupportedError(
+        'Unsupported Windows arch: ${input.config.code.targetArchitecture}',
+      ),
     };
 
     // CMake processor name for proper CPU detection
@@ -433,8 +520,12 @@ abstract class LibBuilder {
       _ => 'AMD64',
     };
 
-    final build = Directory(p.join(ws.path, 'build', 'windows-$arch-$versionTag'))..createSync(recursive: true);
-    final install = Directory(p.join(ws.path, 'install', 'windows-$arch-$versionTag'))..createSync(recursive: true);
+    final build = Directory(
+      p.join(ws.path, 'build', 'windows-$arch-$versionTag'),
+    )..createSync(recursive: true);
+    final install = Directory(
+      p.join(ws.path, 'install', 'windows-$arch-$versionTag'),
+    )..createSync(recursive: true);
 
     // VS environment (LIB/INCLUDE/PATH) for the target architecture.
     var vsEnv = await getVsEnvironment();
@@ -447,7 +538,10 @@ abstract class LibBuilder {
     }).toList();
     if (msvcBins.isNotEmpty) {
       vsEnv = Map<String, String>.from(vsEnv)
-        ..['PATH'] = [...msvcBins, ...pathParts.where((d) => !msvcBins.contains(d))].join(';');
+        ..['PATH'] = [
+          ...msvcBins,
+          ...pathParts.where((d) => !msvcBins.contains(d)),
+        ].join(';');
     }
 
     await cmake([
@@ -476,7 +570,14 @@ abstract class LibBuilder {
       ...extraDefs,
     ], env: vsEnv);
 
-    await cmake(['--build', build.path, '--target', 'install', '--config', 'Release'], env: vsEnv);
+    await cmake([
+      '--build',
+      build.path,
+      '--target',
+      'install',
+      '--config',
+      'Release',
+    ], env: vsEnv);
 
     return _installPaths(install);
   }
@@ -495,9 +596,12 @@ abstract class LibBuilder {
       _ => 'x86_64',
     };
 
-    final build = Directory(p.join(ws.path, 'build', 'linux-$arch-$versionTag'))..createSync(recursive: true);
+    final build = Directory(p.join(ws.path, 'build', 'linux-$arch-$versionTag'))
+      ..createSync(recursive: true);
 
-    final install = Directory(p.join(ws.path, 'install', 'linux-$arch-$versionTag'))..createSync(recursive: true);
+    final install = Directory(
+      p.join(ws.path, 'install', 'linux-$arch-$versionTag'),
+    )..createSync(recursive: true);
 
     await cmake([
       '-S',
@@ -530,10 +634,15 @@ abstract class LibBuilder {
     required String versionTag,
     List<String> extraDefs = const [],
   }) async {
-    final arch = input.config.code.targetArchitecture == Architecture.x64 ? 'x86_64' : 'arm64';
+    final arch = input.config.code.targetArchitecture == Architecture.x64
+        ? 'x86_64'
+        : 'arm64';
     // Arch in the dir name so arm64/x86_64 builds don't share a CMake cache.
-    final build = Directory(p.join(ws.path, 'build', 'macos-$arch-$versionTag'))..createSync(recursive: true);
-    final install = Directory(p.join(ws.path, 'install', 'macos-$arch-$versionTag'))..createSync(recursive: true);
+    final build = Directory(p.join(ws.path, 'build', 'macos-$arch-$versionTag'))
+      ..createSync(recursive: true);
+    final install = Directory(
+      p.join(ws.path, 'install', 'macos-$arch-$versionTag'),
+    )..createSync(recursive: true);
 
     // Match the deployment target the hook links the glue library with.
     final minMacOs = '${input.config.code.macOS.targetVersion}.0';
@@ -572,12 +681,18 @@ abstract class LibBuilder {
       Architecture.x64 => 'x86_64',
       _ => 'arm64',
     };
-    final sdkPath = await runAndRead('xcrun', ['--sdk', sdkType, '--show-sdk-path']);
+    final sdkPath = await runAndRead('xcrun', [
+      '--sdk',
+      sdkType,
+      '--show-sdk-path',
+    ]);
     final minOs = '${iosCfg.targetVersion}.0';
     final tag = '$sdkType-$arch-$versionTag';
 
-    final build = Directory(p.join(ws.path, 'build', 'ios-$tag'))..createSync(recursive: true);
-    final install = Directory(p.join(ws.path, 'install', 'ios-$tag'))..createSync(recursive: true);
+    final build = Directory(p.join(ws.path, 'build', 'ios-$tag'))
+      ..createSync(recursive: true);
+    final install = Directory(p.join(ws.path, 'install', 'ios-$tag'))
+      ..createSync(recursive: true);
 
     await cmake([
       '-S',
@@ -600,7 +715,14 @@ abstract class LibBuilder {
       '-DCMAKE_INSTALL_PREFIX=${install.path}',
       ...extraDefs,
     ]);
-    await cmake(['--build', build.path, '--target', 'install', '--config', 'Release']);
+    await cmake([
+      '--build',
+      build.path,
+      '--target',
+      'install',
+      '--config',
+      'Release',
+    ]);
     return _installPaths(install);
   }
 
@@ -615,7 +737,13 @@ abstract class LibBuilder {
     if (sdk != null) {
       final sideBySide = Directory(p.join(sdk, 'ndk'));
       if (sideBySide.existsSync()) {
-        final versions = sideBySide.listSync().whereType<Directory>().map((d) => d.path).toList()..sort();
+        final versions =
+            sideBySide
+                .listSync()
+                .whereType<Directory>()
+                .map((d) => d.path)
+                .toList()
+              ..sort();
         if (versions.isNotEmpty) return versions.last;
       }
     }
@@ -672,8 +800,10 @@ abstract class LibBuilder {
     // API level is part of the tag: a different ANDROID_PLATFORM must not
     // reuse a CMake cache configured for another level.
     final tag = '$abi-api$api-$versionTag';
-    final build = Directory(p.join(ws.path, 'build', 'android-$tag'))..createSync(recursive: true);
-    final install = Directory(p.join(ws.path, 'install', 'android-$tag'))..createSync(recursive: true);
+    final build = Directory(p.join(ws.path, 'build', 'android-$tag'))
+      ..createSync(recursive: true);
+    final install = Directory(p.join(ws.path, 'install', 'android-$tag'))
+      ..createSync(recursive: true);
 
     await cmake([
       '-S',
@@ -749,12 +879,17 @@ String? _normDir(String? p) {
   return s.replaceAll(r'\\', '/');
 }
 
-String _versionKey(String v) => v.split('.').map((p) => p.padLeft(10, '0')).join('.');
+String _versionKey(String v) =>
+    v.split('.').map((p) => p.padLeft(10, '0')).join('.');
 
 String? _pickHighestNdkUnderSdk(String sdkRoot) {
   final ndkParent = Directory('$sdkRoot/ndk');
   if (!ndkParent.existsSync()) return null;
-  final dirs = ndkParent.listSync().whereType<Directory>().map((d) => d.path.replaceAll('\\', '/')).toList();
+  final dirs = ndkParent
+      .listSync()
+      .whereType<Directory>()
+      .map((d) => d.path.replaceAll('\\', '/'))
+      .toList();
   if (dirs.isEmpty) return null;
   dirs.sort((a, b) {
     final va = a.split('/').last;
@@ -783,8 +918,16 @@ AndroidPaths resolveAndroidPaths({
 
   // 1) env
   final env = Platform.environment;
-  ndkRoot ??= _normDir(_firstNonEmpty([env['ANDROID_NDK_HOME'], env['ANDROID_NDK_ROOT'], env['NDK_HOME']]));
-  sdkRoot ??= _normDir(_firstNonEmpty([env['ANDROID_SDK_ROOT'], env['ANDROID_HOME']]));
+  ndkRoot ??= _normDir(
+    _firstNonEmpty([
+      env['ANDROID_NDK_HOME'],
+      env['ANDROID_NDK_ROOT'],
+      env['NDK_HOME'],
+    ]),
+  );
+  sdkRoot ??= _normDir(
+    _firstNonEmpty([env['ANDROID_SDK_ROOT'], env['ANDROID_HOME']]),
+  );
 
   // 2) local.properties
   if (androidProjectDir != null && androidProjectDir.existsSync()) {
@@ -793,8 +936,13 @@ AndroidPaths resolveAndroidPaths({
       final props = _readProperties(lp);
       sdkRoot ??= _normDir(props['sdk.dir']);
       ndkRoot ??= _normDir(props['ndk.dir']);
-      final ndkVersion = _firstNonEmpty([props['ndkVersion'], props['ndk.version']]);
-      if ((ndkRoot == null || ndkRoot.isEmpty) && sdkRoot != null && ndkVersion != null) {
+      final ndkVersion = _firstNonEmpty([
+        props['ndkVersion'],
+        props['ndk.version'],
+      ]);
+      if ((ndkRoot == null || ndkRoot.isEmpty) &&
+          sdkRoot != null &&
+          ndkVersion != null) {
         final candidate = Directory('$sdkRoot/ndk/$ndkVersion');
         if (candidate.existsSync()) ndkRoot = candidate.path;
       }
@@ -802,7 +950,10 @@ AndroidPaths resolveAndroidPaths({
   }
 
   // 3) NEW: derive from compiler paths (provided by hooks toolchain)
-  ndkRoot ??= _ndkRootFromCompiler(ccPath) ?? _ndkRootFromCompiler(arPath) ?? _ndkRootFromCompiler(ldPath);
+  ndkRoot ??=
+      _ndkRootFromCompiler(ccPath) ??
+      _ndkRootFromCompiler(arPath) ??
+      _ndkRootFromCompiler(ldPath);
 
   // If we got NDK, derive SDK (if missing)
   sdkRoot ??= _sdkRootFromNdk(ndkRoot);

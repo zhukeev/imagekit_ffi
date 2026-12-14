@@ -335,5 +335,5 @@ MIT License — see [LICENSE](https://github.com/zhukeev/imagekit_ffi/blob/main/
 ## Acknowledgements
 
 - [libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo)
-- [libpng](http://www.libpng.org/)
+- [libpng](https://www.libpng.org/)
 - [libwebp & sharpyuv](https://chromium.googlesource.com/webm/libwebp/)

@@ -5,7 +5,8 @@ import 'defines.dart';
 const _kDefaultTJVersion = '3.1.2';
 
 /// SHA-256 of libjpeg-turbo-3.1.2.tar.gz (upstream release artifact).
-const _kPinnedTJSha256 = '8f0012234b464ce50890c490f18194f913a7b1f4e6a03d6644179fa0f867d0cf';
+const _kPinnedTJSha256 =
+    '8f0012234b464ce50890c490f18194f913a7b1f4e6a03d6644179fa0f867d0cf';
 
 String _tjUrl(String v) =>
     'https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/$v/libjpeg-turbo-$v.tar.gz';
@@ -31,12 +32,21 @@ class TJDefines extends LibDefines {
     final root = block;
 
     final verRaw = (root['version'] as String?)?.trim();
-    final version = (verRaw != null && verRaw.isNotEmpty) ? verRaw : _kDefaultTJVersion;
+    final version = (verRaw != null && verRaw.isNotEmpty)
+        ? verRaw
+        : _kDefaultTJVersion;
 
     final tarballUriRaw = (root['tarball_uri'] as String?)?.trim();
-    final tarballUri = (tarballUriRaw != null && tarballUriRaw.isNotEmpty) ? tarballUriRaw : null;
+    final tarballUri = (tarballUriRaw != null && tarballUriRaw.isNotEmpty)
+        ? tarballUriRaw
+        : null;
 
-    final source = LibDefines.sourceFrom(root, ctxKey: key, tarballUri: tarballUri, defaultUrl: _tjUrl(version));
+    final source = LibDefines.sourceFrom(
+      root,
+      ctxKey: key,
+      tarballUri: tarballUri,
+      defaultUrl: _tjUrl(version),
+    );
 
     final android = LibDefines.stringKeyMap(root['android']);
     final sdkRoot = (android['sdk_root'] as String?)?.trim();

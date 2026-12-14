@@ -57,7 +57,9 @@ void convertCodec(
 
   // 4) Имя файла: меняем расширение на целевое
   final filename = path.split('/').last;
-  final stem = filename.contains('.') ? filename.substring(0, filename.lastIndexOf('.')) : filename;
+  final stem = filename.contains('.')
+      ? filename.substring(0, filename.lastIndexOf('.'))
+      : filename;
   final targetExt = _extForCodec(toCodec); // ".jpg" / ".png" / ".webp"
   final newPath = path.replaceAll(filename, '$stem.converted$targetExt');
 

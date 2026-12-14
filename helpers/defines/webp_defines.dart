@@ -5,9 +5,11 @@ import 'defines.dart';
 const _kDefaultWebpVersion = '1.4.0';
 
 /// SHA-256 of libwebp-1.4.0.tar.gz (upstream release artifact).
-const _kPinnedWebpSha256 = '61f873ec69e3be1b99535634340d5bde750b2e4447caa1db9f61be3fd49ab1e5';
+const _kPinnedWebpSha256 =
+    '61f873ec69e3be1b99535634340d5bde750b2e4447caa1db9f61be3fd49ab1e5';
 
-String _webpUrl(String v) => 'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-$v.tar.gz';
+String _webpUrl(String v) =>
+    'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-$v.tar.gz';
 
 final class WebpDefines extends LibDefines {
   WebpDefines._({
@@ -30,12 +32,21 @@ final class WebpDefines extends LibDefines {
     final root = block;
 
     final verRaw = (root['version'] as String?)?.trim();
-    final version = (verRaw == null || verRaw.isEmpty) ? _kDefaultWebpVersion : verRaw;
+    final version = (verRaw == null || verRaw.isEmpty)
+        ? _kDefaultWebpVersion
+        : verRaw;
 
     final tarballUriRaw = (root['tarball_uri'] as String?)?.trim();
-    final tarballUri = (tarballUriRaw != null && tarballUriRaw.isNotEmpty) ? tarballUriRaw : null;
+    final tarballUri = (tarballUriRaw != null && tarballUriRaw.isNotEmpty)
+        ? tarballUriRaw
+        : null;
 
-    final source = LibDefines.sourceFrom(root, ctxKey: key, tarballUri: tarballUri, defaultUrl: _webpUrl(version));
+    final source = LibDefines.sourceFrom(
+      root,
+      ctxKey: key,
+      tarballUri: tarballUri,
+      defaultUrl: _webpUrl(version),
+    );
 
     final android = LibDefines.stringKeyMap(root['android']);
     final sdkRoot = (android['sdk_root'] as String?)?.trim();

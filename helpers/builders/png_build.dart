@@ -12,13 +12,17 @@ const _logTag = 'libpng';
 const _zlibVersion = '1.3.1';
 
 /// GitHub release asset (zlib.net only keeps the latest release at its root).
-const _zlibUrl = 'https://github.com/madler/zlib/releases/download/v$_zlibVersion/zlib-$_zlibVersion.tar.gz';
+const _zlibUrl =
+    'https://github.com/madler/zlib/releases/download/v$_zlibVersion/zlib-$_zlibVersion.tar.gz';
 
 /// SHA-256 of zlib-1.3.1.tar.gz (upstream release artifact).
-const _zlibSha256 = '9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23';
+const _zlibSha256 =
+    '9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23';
 
 final class PngBuild extends LibBuilder {
-  PngBuild(super.input, super.output) : defines = PngDefines.fromHooks(input), super(logTag: _logTag);
+  PngBuild(super.input, super.output)
+    : defines = PngDefines.fromHooks(input),
+      super(logTag: _logTag);
 
   final PngDefines defines;
 
@@ -30,7 +34,9 @@ final class PngBuild extends LibBuilder {
     logger.info('$_logTag: downloadUrl ${defines.downloadUrl}');
 
     final packageRootPath = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(packageRootPath, '.dart_tool', 'native_build', 'libpng'))..createSync(recursive: true);
+    final ws = Directory(
+      p.join(packageRootPath, '.dart_tool', 'native_build', 'libpng'),
+    )..createSync(recursive: true);
 
     // Build zlib first (required dependency for libpng)
     final zlib = await _buildZlib(ws);
@@ -78,7 +84,9 @@ final class PngBuild extends LibBuilder {
       assetName: 'src/png/png_kit.dart',
       sources: [p.join('native', 'png', 'ik_png.c')],
       includes: includePaths,
-      libraries: isWindows ? [pngName, zlibName, 'libucrt', 'libvcruntime'] : [pngName, zlibName],
+      libraries: isWindows
+          ? [pngName, zlibName, 'libucrt', 'libvcruntime']
+          : [pngName, zlibName],
       libraryDirectories: libraryDirs,
       linkModePreference: LinkModePreference.dynamic,
       flags: isWindows ? ['/MT'] : [],
@@ -93,10 +101,13 @@ final class PngBuild extends LibBuilder {
   /// CMake is re-run every time (incremental), and the install dir returned
   /// by the build helper is used as-is, so different targets/arches never
   /// pick up each other's zlib.
-  Future<({String root, String include, String lib, String libDir})> _buildZlib(Directory ws) async {
+  Future<({String root, String include, String lib, String libDir})> _buildZlib(
+    Directory ws,
+  ) async {
     logger.info('$_logTag: building zlib $_zlibVersion');
 
-    final zlibWs = Directory(p.join(ws.path, 'zlib'))..createSync(recursive: true);
+    final zlibWs = Directory(p.join(ws.path, 'zlib'))
+      ..createSync(recursive: true);
     final zlibSrcDir = await stageSources(
       ws: zlibWs,
       dirName: 'zlib-$_zlibVersion',
@@ -118,28 +129,41 @@ final class PngBuild extends LibBuilder {
     final libDir = paths['lib']!;
     final String libPath;
     if (os == OS.windows) {
-      final candidates = ['zlibstatic.lib', 'zlib.lib'].map((n) => p.join(libDir, n));
+      final candidates = [
+        'zlibstatic.lib',
+        'zlib.lib',
+      ].map((n) => p.join(libDir, n));
       libPath = candidates.firstWhere(
         (c) => File(c).existsSync(),
-        orElse: () => throw StateError('$_logTag: zlib library not found in $libDir (tried zlibstatic.lib, zlib.lib).'),
+        orElse: () => throw StateError(
+          '$_logTag: zlib library not found in $libDir (tried zlibstatic.lib, zlib.lib).',
+        ),
       );
     } else {
       libPath = p.join(libDir, 'libz.a');
       if (!File(libPath).existsSync()) {
-        throw StateError('$_logTag: zlib static library not found at $libPath.');
+        throw StateError(
+          '$_logTag: zlib static library not found at $libPath.',
+        );
       }
       // zlib's CMake always installs a shared libz next to libz.a. Remove it
       // so `-lz` resolves to the static archive instead of a dylib/so that
       // points into .dart_tool and would not be bundled with the app.
       for (final e in Directory(libDir).listSync(followLinks: false)) {
         final name = p.basename(e.path);
-        if (name.startsWith('libz.so') || (name.startsWith('libz.') && name.endsWith('.dylib'))) {
+        if (name.startsWith('libz.so') ||
+            (name.startsWith('libz.') && name.endsWith('.dylib'))) {
           e.deleteSync();
         }
       }
     }
 
     logger.info('$_logTag: zlib built at ${paths['root']}');
-    return (root: paths['root']!, include: paths['include']!, lib: libPath, libDir: libDir);
+    return (
+      root: paths['root']!,
+      include: paths['include']!,
+      lib: libPath,
+      libDir: libDir,
+    );
   }
 }

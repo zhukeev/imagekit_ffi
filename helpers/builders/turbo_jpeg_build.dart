@@ -11,7 +11,9 @@ import 'lib_builder.dart';
 const _logTag = 'turbo_jpeg';
 
 final class TurboJpegBuild extends LibBuilder {
-  TurboJpegBuild(super.input, super.output) : defines = TJDefines.fromHooks(input), super(logTag: _logTag);
+  TurboJpegBuild(super.input, super.output)
+    : defines = TJDefines.fromHooks(input),
+      super(logTag: _logTag);
 
   final TJDefines defines;
 
@@ -22,8 +24,9 @@ final class TurboJpegBuild extends LibBuilder {
     logger.info('$_logTag: downloadUrl ${defines.downloadUrl}');
 
     final packageRootPath = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(packageRootPath, '.dart_tool', 'native_build', 'turbo_jpeg'))
-      ..createSync(recursive: true);
+    final ws = Directory(
+      p.join(packageRootPath, '.dart_tool', 'native_build', 'turbo_jpeg'),
+    )..createSync(recursive: true);
 
     final srcDir = await stageSources(
       ws: ws,
@@ -51,7 +54,9 @@ final class TurboJpegBuild extends LibBuilder {
     final libraryDirs = <String>[built['lib']!];
 
     // On Windows with MSVC-like compilers, libjpeg-turbo names the static library 'turbojpeg-static'
-    final libName = input.config.code.targetOS == OS.windows ? 'turbojpeg-static' : 'turbojpeg';
+    final libName = input.config.code.targetOS == OS.windows
+        ? 'turbojpeg-static'
+        : 'turbojpeg';
 
     // On Windows, we need to use static CRT (/MT) to match the static libs
     final windowsFlags = <String>['/MT'];
@@ -62,7 +67,9 @@ final class TurboJpegBuild extends LibBuilder {
       assetName: 'src/jpeg/turbo_jpeg.dart',
       sources: [p.join('native', 'jpeg', 'turbo_jpeg.c')],
       includes: includePaths,
-      libraries: input.config.code.targetOS == OS.windows ? windowsLibs : [libName],
+      libraries: input.config.code.targetOS == OS.windows
+          ? windowsLibs
+          : [libName],
       libraryDirectories: libraryDirs,
       linkModePreference: LinkModePreference.dynamic,
       flags: input.config.code.targetOS == OS.windows ? windowsFlags : [],

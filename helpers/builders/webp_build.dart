@@ -11,7 +11,9 @@ import 'lib_builder.dart';
 const _logTag = 'webp';
 
 final class WebpBuild extends LibBuilder {
-  WebpBuild(super.input, super.output) : defines = WebpDefines.fromHooks(input), super(logTag: _logTag);
+  WebpBuild(super.input, super.output)
+    : defines = WebpDefines.fromHooks(input),
+      super(logTag: _logTag);
 
   final WebpDefines defines;
 
@@ -23,7 +25,9 @@ final class WebpBuild extends LibBuilder {
     logger.info('$_logTag: downloadUrl ${defines.downloadUrl}');
 
     final packageRootPath = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(packageRootPath, '.dart_tool', 'native_build', 'webp'))..createSync(recursive: true);
+    final ws = Directory(
+      p.join(packageRootPath, '.dart_tool', 'native_build', 'webp'),
+    )..createSync(recursive: true);
 
     final srcDir = await stageSources(
       ws: ws,
@@ -60,9 +64,17 @@ final class WebpBuild extends LibBuilder {
     // Branch on the *target* OS: e.g. Android built on a Windows host must
     // still go through the regular (NDK) CBuilder path.
     if (os == OS.windows) {
-      await _buildGlueDllWindows(nativeSrc: nativeSrc, includeDir: includeDir, libDir: libDir);
+      await _buildGlueDllWindows(
+        nativeSrc: nativeSrc,
+        includeDir: includeDir,
+        libDir: libDir,
+      );
     } else {
-      await _buildGlueCBuilder(nativeSrc: nativeSrc, includeDir: includeDir, libDir: libDir);
+      await _buildGlueCBuilder(
+        nativeSrc: nativeSrc,
+        includeDir: includeDir,
+        libDir: libDir,
+      );
     }
     logger.info('$_logTag: native build DONE → $os');
   }
@@ -80,7 +92,8 @@ final class WebpBuild extends LibBuilder {
   }) async {
     final env = await getVsEnvironment();
 
-    final outDir = Directory.fromUri(input.outputDirectory)..createSync(recursive: true);
+    final outDir = Directory.fromUri(input.outputDirectory)
+      ..createSync(recursive: true);
     final dllPath = p.join(outDir.path, '${input.packageName}_webp.dll');
     final srcFile = p.join(nativeSrc, 'ik_webp.c');
 
@@ -88,7 +101,8 @@ final class WebpBuild extends LibBuilder {
     // accept the plain names too.
     String pickLib(List<String> names) => names.firstWhere(
       (n) => File(p.join(libDir, n)).existsSync(),
-      orElse: () => throw StateError('$_logTag: none of $names found in $libDir'),
+      orElse: () =>
+          throw StateError('$_logTag: none of $names found in $libDir'),
     );
     final webpLib = pickLib(['libwebp.lib', 'webp.lib']);
     final sharpyuvLib = pickLib(['libsharpyuv.lib', 'sharpyuv.lib']);
@@ -123,7 +137,9 @@ final class WebpBuild extends LibBuilder {
     if (result.exitCode != 0) {
       logger.severe('cl.exe stdout: ${result.stdout}');
       logger.severe('cl.exe stderr: ${result.stderr}');
-      throw StateError('$_logTag: failed to compile webp glue DLL (exit code ${result.exitCode})');
+      throw StateError(
+        '$_logTag: failed to compile webp glue DLL (exit code ${result.exitCode})',
+      );
     }
 
     logger.info('Built: $dllPath');
@@ -137,7 +153,10 @@ final class WebpBuild extends LibBuilder {
       ),
     );
 
-    output.dependencies.addAll([Uri.file(srcFile), Uri.file(p.join(nativeSrc, 'ik_webp.h'))]);
+    output.dependencies.addAll([
+      Uri.file(srcFile),
+      Uri.file(p.join(nativeSrc, 'ik_webp.h')),
+    ]);
   }
 
   /// Non-Windows targets: build the glue shared library with CBuilder,

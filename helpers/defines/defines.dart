@@ -4,7 +4,8 @@ import 'package:hooks/hooks.dart';
 /// Generic source descriptor shared by all libraries.
 sealed class LibSource {
   const LibSource();
-  factory LibSource.download({required String url, String? sha256}) = _LibDownload;
+  factory LibSource.download({required String url, String? sha256}) =
+      _LibDownload;
   factory LibSource.vendored({required String path}) = _LibVendored;
   const factory LibSource.system() = _LibSystem;
 }
@@ -81,7 +82,8 @@ class LibDefines {
   final String Function(String version) defaultUrlBuilder;
 
   /// Vendored path (if any).
-  String? get vendoredPath => source is _LibVendored ? (source as _LibVendored).path : null;
+  String? get vendoredPath =>
+      source is _LibVendored ? (source as _LibVendored).path : null;
 
   /// Whether to use system-provided library.
   bool get useSystem => source is _LibSystem;
@@ -100,7 +102,9 @@ class LibDefines {
     final src = source;
     if (src is _LibDownload && src.sha256 != null) return src.sha256;
     if (tarballSha256 != null) return tarballSha256;
-    if (pinnedSha256 != null && downloadUrl == defaultUrlBuilder(version)) return pinnedSha256;
+    if (pinnedSha256 != null && downloadUrl == defaultUrlBuilder(version)) {
+      return pinnedSha256;
+    }
     return null;
   }
 
@@ -185,7 +189,12 @@ class LibDefines {
 
     final raw = _unwrapHookUserDefines(input.userDefines);
 
-    for (final key in [input.packageName, 'turbo_jpeg', 'turbo_jpeg_native_assets', 'imagekit_ffi']) {
+    for (final key in [
+      input.packageName,
+      'turbo_jpeg',
+      'turbo_jpeg_native_assets',
+      'imagekit_ffi',
+    ]) {
       final v = raw[key];
       if (v is Map) return stringKeyMap(v);
     }
@@ -194,7 +203,10 @@ class LibDefines {
 
   /// Return codec-scoped block: user_defines.<codecKey.
   /// codecKey is the Key under `user_defines` (e.g. "turbo_jpeg", "libpng").
-  static Map<String, dynamic> resolveCodecBlock(BuildInput input, String codecKey) {
+  static Map<String, dynamic> resolveCodecBlock(
+    BuildInput input,
+    String codecKey,
+  ) {
     return resolveCodecBlockScoped(input, codecKey).block;
   }
 
@@ -226,7 +238,9 @@ class LibDefines {
       final vend = stringKeyMap(srcMap['vendored']);
       final path = (vend['path'] as String?)?.trim();
       if (path == null || path.isEmpty) {
-        throw StateError('user_defines.$ctxKey.source.vendored.path must be a directory.');
+        throw StateError(
+          'user_defines.$ctxKey.source.vendored.path must be a directory.',
+        );
       }
       return LibSource.vendored(path: path);
     }
@@ -235,10 +249,15 @@ class LibDefines {
       final dl = stringKeyMap(srcMap['download']);
       final url = (dl['url'] as String?)?.trim();
       if (url == null || url.isEmpty) {
-        throw StateError('user_defines.$ctxKey.source.download.url is required.');
+        throw StateError(
+          'user_defines.$ctxKey.source.download.url is required.',
+        );
       }
       final sha = (dl['sha256'] as String?)?.trim();
-      return LibSource.download(url: url, sha256: (sha == null || sha.isEmpty) ? null : sha);
+      return LibSource.download(
+        url: url,
+        sha256: (sha == null || sha.isEmpty) ? null : sha,
+      );
     }
 
     // Default to system if structure is unknown.
@@ -251,7 +270,10 @@ class LibDefines {
   /// Only read from a codec-scoped block ([scoped] == true): in the flat
   /// backward-compatible layout a single digest would otherwise be applied
   /// to every codec.
-  static String? parseTarballSha256(Map<String, dynamic> codecBlock, {required bool scoped}) {
+  static String? parseTarballSha256(
+    Map<String, dynamic> codecBlock, {
+    required bool scoped,
+  }) {
     if (!scoped) return null;
     for (final key in ['sha256', 'tarball_sha256']) {
       final v = (codecBlock[key] as String?)?.trim();
@@ -267,15 +289,23 @@ class LibDefines {
   static const maxAndroidApiLevel = 40;
 
   /// Parse an optional `api_level` from a codec's `android` block.
-  static int? parseAndroidApiLevel(Map<String, dynamic> androidBlock, {required String ctxKey}) {
+  static int? parseAndroidApiLevel(
+    Map<String, dynamic> androidBlock, {
+    required String ctxKey,
+  }) {
     final v = androidBlock['api_level'];
     if (v == null) return null;
     final level = switch (v) {
       int i => i,
       String s when s.trim().isEmpty => null,
-      String s => int.tryParse(s.trim()) ??
-          (throw StateError('user_defines.$ctxKey.android.api_level must be an integer, got "$s".')),
-      _ => throw StateError('user_defines.$ctxKey.android.api_level must be an integer, got $v.'),
+      String s =>
+        int.tryParse(s.trim()) ??
+            (throw StateError(
+              'user_defines.$ctxKey.android.api_level must be an integer, got "$s".',
+            )),
+      _ => throw StateError(
+        'user_defines.$ctxKey.android.api_level must be an integer, got $v.',
+      ),
     };
     if (level == null) return null;
     if (level < minAndroidApiLevel || level > maxAndroidApiLevel) {
