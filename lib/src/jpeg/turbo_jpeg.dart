@@ -363,6 +363,75 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     final yP = copyToNative(y, len: ySize);
     final uP = copyToNative(u, len: uSize);
     final vP = copyToNative(v, len: vSize);
+    try {
+      return _compressPlanes(yP, yStride, uP, uStride, vP, vStride, width, height, quality, flags);
+    } finally {
+      freeAll([yP, uP, vP]);
+    }
+  }
+
+  /// Planar **YUV420** → JPEG from native pointers (zero-copy ingest).
+  ///
+  /// The caller owns the pointed-to memory, which must stay valid for the
+  /// duration of the call. Strides are in bytes, so strided source planes
+  /// (e.g. a camera ring buffer) can be passed directly without repacking.
+  ///
+  /// Each stride must be `0` (tightly packed) or at least the plane width:
+  /// `width` for Y and `(width + 1) ~/ 2` for U/V. Negative (bottom-up)
+  /// strides are not supported. Each plane must hold at least
+  /// `stride * planeHeight` bytes (`planeHeight` = `height` for Y,
+  /// `(height + 1) ~/ 2` for U/V); this cannot be checked from Dart.
+  ///
+  /// Throws [ArgumentError] for null pointers, non-positive dimensions,
+  /// strides smaller than the plane width, or values outside int32 range.
+  Uint8List compressFromYuv420PlanesPtr(
+    ffi.Pointer<ffi.Uint8> y,
+    int yStride,
+    ffi.Pointer<ffi.Uint8> u,
+    int uStride,
+    ffi.Pointer<ffi.Uint8> v,
+    int vStride,
+    int width,
+    int height, {
+    int quality = 90,
+    int flags = Flags.fastDct,
+  }) {
+    const int32Max = 0x7fffffff;
+    if (y == ffi.nullptr || u == ffi.nullptr || v == ffi.nullptr) {
+      throw ArgumentError('YUV plane pointers must not be null.');
+    }
+    if (width <= 0 || height <= 0 || width > int32Max || height > int32Max) {
+      throw ArgumentError('Invalid dimensions $width×$height.');
+    }
+    final chromaWidth = (width + 1) ~/ 2;
+    void checkStride(String name, int stride, int minWidth) {
+      if (stride < 0 || stride > int32Max) {
+        throw ArgumentError.value(stride, name, 'must be in 0..$int32Max');
+      }
+      if (stride != 0 && stride < minWidth) {
+        throw ArgumentError.value(stride, name, 'must be 0 or >= plane width ($minWidth)');
+      }
+    }
+
+    checkStride('yStride', yStride, width);
+    checkStride('uStride', uStride, chromaWidth);
+    checkStride('vStride', vStride, chromaWidth);
+
+    return _compressPlanes(y, yStride, u, uStride, v, vStride, width, height, quality, flags);
+  }
+
+  Uint8List _compressPlanes(
+    ffi.Pointer<ffi.Uint8> yP,
+    int yStride,
+    ffi.Pointer<ffi.Uint8> uP,
+    int uStride,
+    ffi.Pointer<ffi.Uint8> vP,
+    int vStride,
+    int width,
+    int height,
+    int quality,
+    int flags,
+  ) {
     final outPtr = cstr.calloc<ffi.Pointer<ffi.Uint8>>();
     final outLen = cstr.calloc<ffi.Int64>();
     final err = allocBuf();
@@ -370,7 +439,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     final enc = _tjx_init_compress(err, errCap);
     if (enc == ffi.nullptr) {
       final msg = readCString(err);
-      freeAll([yP, uP, vP, outPtr, outLen, err]);
+      freeAll([outPtr, outLen, err]);
       throw TurboJpegException(-100, 'tjx_init_compress failed: $msg');
     }
 
@@ -405,7 +474,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       return copy;
     } finally {
       _tjx_destroy(enc);
-      freeAll([yP, uP, vP, outPtr, outLen, err]);
+      freeAll([outPtr, outLen, err]);
     }
   }
 

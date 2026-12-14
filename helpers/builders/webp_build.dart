@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:code_assets/code_assets.dart';
 import 'package:logging/logging.dart';
 import 'package:native_toolchain_c/native_toolchain_c.dart';
@@ -16,113 +17,154 @@ final class WebpBuild extends LibBuilder {
 
   @override
   Future<void> runBuild() async {
-    logger.info('$_logTag: build start → ${input.config.code.targetOS}');
+    final os = input.config.code.targetOS;
+    logger.info('$_logTag: build start → $os');
     logger.info('$_logTag: version ${defines.version}');
-    logger.info('$_logTag: tarballUri ${defines.tarballUri}');
     logger.info('$_logTag: downloadUrl ${defines.downloadUrl}');
 
-    final ws = Directory(p.join(input.packageRoot.path, '.dart_tool', 'native_build', 'webp'))
-      ..createSync(recursive: true);
+    final packageRootPath = p.fromUri(input.packageRoot);
+    final ws = Directory(p.join(packageRootPath, '.dart_tool', 'native_build', 'webp'))..createSync(recursive: true);
 
-    final srcDir = await _stageSources(ws);
+    final srcDir = await stageSources(
+      ws: ws,
+      dirName: 'libwebp-${defines.version}',
+      vendoredPath: defines.vendoredPath,
+      downloadUrl: defines.downloadUrl,
+      sha256: defines.downloadSha256,
+    );
 
-    Map<String, String> built = {};
-    final extraDefs = <String>[
-      '-DBUILD_SHARED_LIBS=OFF',
-      '-DWEBP_BUILD_CWEBP=OFF',
-      '-DWEBP_BUILD_DWEBP=OFF',
-      '-DWEBP_BUILD_GIF2WEBP=OFF',
-      '-DWEBP_BUILD_IMG2WEBP=OFF',
-      '-DWEBP_BUILD_VWEBP=OFF',
-      '-DWEBP_BUILD_WEBPINFO=OFF',
-      '-DWEBP_BUILD_WEBPMUX=OFF',
-      '-DWEBP_BUILD_ANIM_UTILS=OFF',
+    final paths = await buildStaticForTarget(
+      srcDir: srcDir,
+      ws: ws,
+      versionTag: defines.version,
+      androidSdkRoot: defines.androidSdkRoot,
+      androidNdkRoot: defines.androidNdkRoot,
+      androidApiLevel: defines.androidApiLevel,
+      extraDefs: const [
+        '-DWEBP_BUILD_ANIM_UTILS=OFF',
+        '-DWEBP_BUILD_CWEBP=OFF',
+        '-DWEBP_BUILD_DWEBP=OFF',
+        '-DWEBP_BUILD_GIF2WEBP=OFF',
+        '-DWEBP_BUILD_IMG2WEBP=OFF',
+        '-DWEBP_BUILD_VWEBP=OFF',
+        '-DWEBP_BUILD_WEBPINFO=OFF',
+        '-DWEBP_BUILD_WEBPMUX=OFF',
+        '-DWEBP_BUILD_EXTRAS=OFF',
+      ],
+    );
+
+    final includeDir = paths['include']!;
+    final libDir = paths['lib']!;
+    final nativeSrc = p.join(packageRootPath, 'native', 'webp');
+
+    // Branch on the *target* OS: e.g. Android built on a Windows host must
+    // still go through the regular (NDK) CBuilder path.
+    if (os == OS.windows) {
+      await _buildGlueDllWindows(nativeSrc: nativeSrc, includeDir: includeDir, libDir: libDir);
+    } else {
+      await _buildGlueCBuilder(nativeSrc: nativeSrc, includeDir: includeDir, libDir: libDir);
+    }
+    logger.info('$_logTag: native build DONE → $os');
+  }
+
+  /// Windows target: build the glue DLL with cl.exe directly inside the VS
+  /// developer environment for the target architecture.
+  ///
+  /// Compiled with `/MT` (static CRT) to match libwebp/libsharpyuv, which are
+  /// built with `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`; the CRT libs are
+  /// then pulled in via the default-lib directives in the objects.
+  Future<void> _buildGlueDllWindows({
+    required String nativeSrc,
+    required String includeDir,
+    required String libDir,
+  }) async {
+    final env = await getVsEnvironment();
+
+    final outDir = Directory.fromUri(input.outputDirectory)..createSync(recursive: true);
+    final dllPath = p.join(outDir.path, '${input.packageName}_webp.dll');
+    final srcFile = p.join(nativeSrc, 'ik_webp.c');
+
+    // libwebp's CMake names its MSVC outputs libwebp.lib/libsharpyuv.lib;
+    // accept the plain names too.
+    String pickLib(List<String> names) => names.firstWhere(
+      (n) => File(p.join(libDir, n)).existsSync(),
+      orElse: () => throw StateError('$_logTag: none of $names found in $libDir'),
+    );
+    final webpLib = pickLib(['libwebp.lib', 'webp.lib']);
+    final sharpyuvLib = pickLib(['libsharpyuv.lib', 'sharpyuv.lib']);
+
+    final args = [
+      '/nologo',
+      '/O2',
+      '/DNDEBUG',
+      '/MT',
+      '/I$includeDir',
+      '/I$nativeSrc',
+      '/LD',
+      '/Fe:$dllPath',
+      '/Fo:${outDir.path}${Platform.pathSeparator}',
+      srcFile,
+      '/link',
+      '/MACHINE:$msvcMachine',
+      '/LIBPATH:$libDir',
+      webpLib,
+      sharpyuvLib,
     ];
 
-    switch (input.config.code.targetOS) {
-      case OS.macOS:
-        built = await buildMacStatic(srcDir: srcDir, ws: ws, versionTag: defines.version, extraDefs: extraDefs);
-        break;
-      case OS.iOS:
-        built = await buildIOSStatic(srcDir: srcDir, ws: ws, versionTag: defines.version, extraDefs: extraDefs);
-        break;
-      case OS.linux:
-        built = await buildLinuxStatic(srcDir: srcDir, ws: ws, versionTag: defines.version);
-        break;
-      case OS.windows:
-        built = await buildWindowsStatic(srcDir: srcDir, ws: ws, versionTag: defines.version);
-        break;
-      case OS.android:
-        built = await buildAndroidStatic(
-          srcDir: srcDir,
-          ws: ws,
-          versionTag: defines.version,
-          androidSdkRoot: defines.androidSdkRoot,
-          androidNdkRoot: defines.androidNdkRoot,
-          extraDefs: extraDefs,
-        );
-        break;
-      default:
-        throw UnsupportedError('Unsupported OS: ${input.config.code.targetOS}');
+    final cl = which('cl.exe', env);
+    logger.info('> $cl ${args.join(' ')}');
+    final result = await Process.run(
+      cl,
+      args,
+      environment: env,
+      includeParentEnvironment: false,
+      workingDirectory: outDir.path,
+    );
+    if (result.exitCode != 0) {
+      logger.severe('cl.exe stdout: ${result.stdout}');
+      logger.severe('cl.exe stderr: ${result.stderr}');
+      throw StateError('$_logTag: failed to compile webp glue DLL (exit code ${result.exitCode})');
     }
 
-    final includePaths = <String>[built['include']!];
-    final localIncDir = Directory(p.join(input.packageRoot.path, 'native', 'webp'));
-    if (localIncDir.existsSync()) includePaths.add(localIncDir.path);
+    logger.info('Built: $dllPath');
 
-    final libraryDirs = <String>[built['lib']!];
+    output.assets.code.add(
+      CodeAsset(
+        package: input.packageName,
+        name: 'src/webp/webp.dart',
+        linkMode: DynamicLoadingBundled(),
+        file: Uri.file(dllPath),
+      ),
+    );
 
-    // Build our shim that links to static libwebp.
-    // On some platforms libsharpyuv is separate; add it if present.
-    final libs = <String>['webp', 'sharpyuv'];
+    output.dependencies.addAll([Uri.file(srcFile), Uri.file(p.join(nativeSrc, 'ik_webp.h'))]);
+  }
 
-    if (input.config.code.targetOS == OS.android || input.config.code.targetOS == OS.linux) {
-      // pow() живёт в libm
-      libs.add('m');
-    }
-
+  /// Non-Windows targets: build the glue shared library with CBuilder,
+  /// linking the static libwebp/libsharpyuv via `libraries` so they are placed
+  /// after the object file on the link line.
+  Future<void> _buildGlueCBuilder({
+    required String nativeSrc,
+    required String includeDir,
+    required String libDir,
+  }) async {
+    final os = input.config.code.targetOS;
     final cb = CBuilder.library(
       name: '${input.packageName}_webp',
       assetName: 'src/webp/webp.dart',
       sources: [p.join('native', 'webp', 'ik_webp.c')],
-      includes: includePaths,
-      libraries: libs,
-      libraryDirectories: libraryDirs,
+      includes: [includeDir, nativeSrc],
+      libraries: [
+        'webp',
+        'sharpyuv',
+        // pow() lives in libm
+        if (os == OS.android || os == OS.linux) 'm',
+      ],
+      libraryDirectories: [libDir],
       linkModePreference: LinkModePreference.dynamic,
+      defines: const {'NDEBUG': null},
     );
 
     await cb.run(input: input, output: output, logger: Logger(_logTag));
-    logger.info('$_logTag: native build DONE → ${input.config.code.targetOS}');
-  }
-
-  Future<String> _stageSources(Directory ws) async {
-    final srcRoot = Directory(p.join(ws.path, 'src'))..createSync(recursive: true);
-    final dst = Directory(p.join(srcRoot.path, 'libwebp-${defines.version}'));
-    if (dst.existsSync()) return dst.path;
-
-    if (defines.vendoredPath != null) {
-      final from = Directory(defines.vendoredPath!);
-      if (!from.existsSync()) {
-        throw StateError('Vendored path not found: ${from.path}');
-      }
-      logger.info('Using vendored sources at ${from.path}');
-      await copyTree(from, dst);
-      return dst.path;
-    }
-
-    final url = Uri.parse(defines.downloadUrl);
-    final cache = Directory(p.join(ws.path, 'cache'))..createSync(recursive: true);
-    final tar = File(p.join(cache.path, 'libwebp-${defines.version}.tar.gz'));
-    await downloadTo(tar, url);
-    await extractTarGz(tar, srcRoot);
-
-    final extractedTop = Directory(
-      srcRoot.path,
-    ).listSync().whereType<Directory>().firstWhere((d) => p.basename(d.path).startsWith('libwebp-'));
-    if (extractedTop.path != dst.path) {
-      await extractedTop.rename(dst.path);
-    }
-    logger.info('Sources staged → ${dst.path}');
-    return dst.path;
   }
 }
