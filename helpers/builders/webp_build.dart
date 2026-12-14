@@ -96,6 +96,7 @@ final class WebpBuild extends LibBuilder {
       ..createSync(recursive: true);
     final dllPath = p.join(outDir.path, '${input.packageName}_webp.dll');
     final srcFile = p.join(nativeSrc, 'ik_webp.c');
+    final animFile = p.join(nativeSrc, 'ik_webp_anim.c');
 
     // libwebp's CMake names its MSVC outputs libwebp.lib/libsharpyuv.lib;
     // accept the plain names too.
@@ -105,6 +106,8 @@ final class WebpBuild extends LibBuilder {
           throw StateError('$_logTag: none of $names found in $libDir'),
     );
     final webpLib = pickLib(['libwebp.lib', 'webp.lib']);
+    final muxLib = pickLib(['libwebpmux.lib', 'webpmux.lib']);
+    final demuxLib = pickLib(['libwebpdemux.lib', 'webpdemux.lib']);
     final sharpyuvLib = pickLib(['libsharpyuv.lib', 'sharpyuv.lib']);
 
     final args = [
@@ -118,9 +121,12 @@ final class WebpBuild extends LibBuilder {
       '/Fe:$dllPath',
       '/Fo:${outDir.path}${Platform.pathSeparator}',
       srcFile,
+      animFile,
       '/link',
       '/MACHINE:$msvcMachine',
       '/LIBPATH:$libDir',
+      muxLib,
+      demuxLib,
       webpLib,
       sharpyuvLib,
     ];
@@ -155,6 +161,7 @@ final class WebpBuild extends LibBuilder {
 
     output.dependencies.addAll([
       Uri.file(srcFile),
+      Uri.file(animFile),
       Uri.file(p.join(nativeSrc, 'ik_webp.h')),
     ]);
   }
@@ -171,9 +178,17 @@ final class WebpBuild extends LibBuilder {
     final cb = CBuilder.library(
       name: '${input.packageName}_webp',
       assetName: 'src/webp/webp.dart',
-      sources: [p.join('native', 'webp', 'ik_webp.c')],
+      sources: [
+        p.join('native', 'webp', 'ik_webp.c'),
+        p.join('native', 'webp', 'ik_webp_anim.c'),
+        p.join('native', 'webp', 'ik_webp.h'),
+        p.join('native', 'common', 'ik_pixel.h'),
+      ],
       includes: [includeDir, nativeSrc],
       libraries: [
+        // mux/demux first: they depend on libwebp.
+        'webpmux',
+        'webpdemux',
         'webp',
         'sharpyuv',
         // pow() lives in libm

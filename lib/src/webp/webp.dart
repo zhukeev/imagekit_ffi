@@ -20,12 +20,70 @@
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 import 'package:ffi/ffi.dart' as cstr;
+import 'package:imagekit_ffi/src/core/animation.dart';
+import 'package:imagekit_ffi/src/core/animation_ffi.dart';
 import 'package:imagekit_ffi/src/core/ffi_utils.dart';
 import 'package:imagekit_ffi/src/core/imagekit_core.dart';
 
 part 'bindings.dart';
 
-final class WebpKit extends ImageCodec with FfiHelpers {
+final class WebpKit extends ImageCodec
+    with FfiHelpers, AnimationFfi
+    implements AnimatedCodec {
+  /// Decodes an animated WebP (a still WebP gives one frame). Frames are
+  /// composited onto the canvas.
+  @override
+  ImageAnimation decodeAnimation(Uint8List data) => decodeAnimationWith(
+    data,
+    (d, len, frames, durs, count, w, h, loop, err) => _ik_webp_anim_decode(
+      d,
+      len,
+      frames,
+      durs,
+      count,
+      w,
+      h,
+      loop,
+      err,
+      errCap,
+    ),
+    free: _ikWebpFreeFinalizer,
+    freeNow: _ik_webp_free,
+    error: WebpException.new,
+  );
+
+  /// Encodes an animated WebP. [quality] 0–100 for lossy frames; with
+  /// [lossless] every frame is lossless and [quality] is ignored.
+  @override
+  Uint8List encodeAnimation(
+    ImageAnimation animation, {
+    int quality = 90,
+    bool lossless = false,
+  }) {
+    if (quality < 0 || quality > 100) {
+      throw RangeError.range(quality, 0, 100, 'quality');
+    }
+    return encodeAnimationWith(
+      animation,
+      (frames, durs, out, outLen, err) => _ik_webp_anim_encode(
+        frames,
+        animation.width,
+        animation.height,
+        animation.frames.length,
+        durs,
+        animation.loopCount,
+        quality,
+        lossless ? 1 : 0,
+        out,
+        outLen,
+        err,
+        errCap,
+      ),
+      free: _ikWebpFreeFinalizer,
+      error: WebpException.new,
+    );
+  }
+
   @override
   int get errCap => 256;
 

@@ -67,6 +67,26 @@ IK_EXPORT int ik_webp_transform_simple(const uint8_t* data, int len,
 // Frees a buffer returned by the encoder.
 IK_EXPORT void ik_webp_free(uint8_t* p);
 
+// ---- Animation (ik_webp_anim.c, needs libwebpmux + libwebpdemux) ----
+
+// Decodes every frame, composited onto the canvas, as RGBA.
+// *out_frames: count * w * h * 4 bytes; *out_durations: count int32 (ms).
+// Both are freed with ik_webp_free. A still image decodes to one frame.
+IK_EXPORT int ik_webp_anim_decode(const uint8_t* data, int len,
+                                  uint8_t** out_frames,
+                                  int32_t** out_durations, int* out_count,
+                                  int* out_w, int* out_h, int* out_loop,
+                                  uint8_t* err, int err_cap);
+
+// Encodes `count` RGBA frames (each w * h * 4 bytes, contiguous) with
+// per-frame durations in ms. loop_count 0 = forever. lossless != 0 ignores
+// quality. Free the result with ik_webp_free.
+IK_EXPORT int ik_webp_anim_encode(const uint8_t* frames, int w, int h,
+                                  int count, const int32_t* durations_ms,
+                                  int loop_count, int quality, int lossless,
+                                  uint8_t** out, int64_t* out_len,
+                                  uint8_t* err, int err_cap);
+
 #ifdef __cplusplus
 }
 #endif

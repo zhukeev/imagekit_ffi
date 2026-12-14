@@ -15,10 +15,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef IK_EXPORT
 #if defined(_WIN32)
 #define IK_EXPORT __declspec(dllexport)
 #else
 #define IK_EXPORT __attribute__((visibility("default")))
+#endif
 #endif
 
 /* Upper bound on decoded pixels (width * height): 2^28 = 268 MP, i.e. 1 GiB

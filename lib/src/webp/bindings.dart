@@ -122,3 +122,62 @@ external void _ik_webp_free(ffi.Pointer<ffi.Uint8> p);
 /// [_ik_webp_free] as a finalizer for buffers handed to Dart without copying.
 final ffi.Pointer<ffi.NativeFinalizerFunction> _ikWebpFreeFinalizer =
     ffi.Native.addressOf<ffi.NativeFunction<_FreeNative>>(_ik_webp_free).cast();
+
+// ---- animation (ik_webp_anim.c) ----
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Int32,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+    ffi.Pointer<ffi.Pointer<ffi.Int32>>,
+    ffi.Pointer<ffi.Int32>,
+    ffi.Pointer<ffi.Int32>,
+    ffi.Pointer<ffi.Int32>,
+    ffi.Pointer<ffi.Int32>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Int32,
+  )
+>(symbol: 'ik_webp_anim_decode')
+external int _ik_webp_anim_decode(
+  ffi.Pointer<ffi.Uint8> data,
+  int len,
+  ffi.Pointer<ffi.Pointer<ffi.Uint8>> frames,
+  ffi.Pointer<ffi.Pointer<ffi.Int32>> durations,
+  ffi.Pointer<ffi.Int32> count,
+  ffi.Pointer<ffi.Int32> w,
+  ffi.Pointer<ffi.Int32> h,
+  ffi.Pointer<ffi.Int32> loop,
+  ffi.Pointer<ffi.Uint8> err,
+  int errCap,
+);
+
+@ffi.Native<
+  ffi.Int32 Function(
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Pointer<ffi.Int32>,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+    ffi.Pointer<ffi.Int64>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Int32,
+  )
+>(symbol: 'ik_webp_anim_encode')
+external int _ik_webp_anim_encode(
+  ffi.Pointer<ffi.Uint8> frames,
+  int w,
+  int h,
+  int count,
+  ffi.Pointer<ffi.Int32> durationsMs,
+  int loopCount,
+  int quality,
+  int lossless,
+  ffi.Pointer<ffi.Pointer<ffi.Uint8>> out,
+  ffi.Pointer<ffi.Int64> outLen,
+  ffi.Pointer<ffi.Uint8> err,
+  int errCap,
+);
