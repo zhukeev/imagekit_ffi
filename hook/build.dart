@@ -8,6 +8,7 @@ import '../helpers/builders/webp_build.dart';
 import '../helpers/builders/glue_build.dart';
 import '../helpers/builders/gif_build.dart';
 import '../helpers/builders/tiff_build.dart';
+import '../helpers/builders/avif_build.dart';
 
 Future<void> main(List<String> args) => build(args, (input, output) async {
   hierarchicalLoggingEnabled = true;
@@ -53,7 +54,14 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
     log.info('tiff glue built');
   }
 
-  // 6) codecs that are only our own C code
+  // 6) libavif (+ libaom)
+  final avif = AvifBuild(input, output);
+  if (avif.defines.isEnabledForOs(os)) {
+    await avif.runBuild();
+    log.info('avif glue built');
+  }
+
+  // 7) codecs that are only our own C code
   for (final glue in [
     GlueBuild(
       input,
