@@ -1,5 +1,18 @@
 ## 0.1.0 (unreleased)
 
+* **New formats** (built and tested on macOS so far; other platforms follow):
+  * **AVIF** — `AvifCodec` (libavif 1.4.2 + libaom 3.15.3): decode, encode (`quality` 100 = lossless, 4:4:4/4:2:2/4:2:0, gray, `speed`, `threads`), image sequences.
+  * **JPEG XL** — `JxlCodec` (libjxl 0.13.0 with highway, brotli, lcms2): decode, encode (`quality` 100 = lossless, `effort`, `threads`), animation, and lossless JPEG recompression with `fromJpeg` / `toJpeg`.
+  * **TIFF** — `TiffCodec` (libtiff 4.7.2 + zlib): first page of any common layout, encode gray/RGB/RGBA with `TiffCompression.none/lzw/deflate/packBits`, `pageCount`.
+  * **GIF** — `GifCodec` (giflib 5.2.2): decode and encode, including animation.
+  * **BMP** — `BmpCodec`: 1–32-bit, RLE4/RLE8, bitfields; writes 24/32-bit or 8-bit gray.
+  * **QOI** — `QoiCodec` (reference `qoi.h`).
+  * **Animated WebP** — `WebpKit.decodeAnimation` / `encodeAnimation`.
+  * Animated codecs share `AnimatedCodec`, `ImageAnimation` and `AnimationFrame`; `loopCount` is total plays (0 = forever).
+* **Feature:** `ImageFormat.detect(bytes)` recognises every supported format and `ImageFormat.codec()` returns a codec for it. `ImageCodecs.forBytes` (JPEG/PNG only) is deprecated.
+* **Fix (PNG):** Encoding BGR(A), ABGR, ARGB and the X formats wrote the bytes as RGB(A) (4-byte X formats were read as 3-byte RGB). Decoding to XRGB/XBGR returned RGBX/BGRX.
+* **Fix (WebP):** `decode` of an animated file failed; it now returns the first frame. Encoding XRGB/XBGR was rejected; decoding to ABGR and the X formats returned RGBA order. Gray output is now full-range luma like the other codecs (it was WebP's limited-range Y plane).
+* **Fix (JPEG):** Encoding gray pixels failed unless `subsampling` was `gray`; gray input now always writes a grayscale JPEG.
 * **Breaking (JPEG):** `TurboJpeg.decode` and `encode` default to `PixelFormat.rgba`, like the `ImageCodec` interface and the other codecs (they defaulted to `rgb`). Pass `pixelFormat: PixelFormat.rgb` to keep the old behaviour.
 * **Breaking (PNG):** `quality` no longer sets the zlib level (90 meant level 8, which is very slow). Use the new `compressionLevel` (0–9, default 6) and `filters` (`PngFilters`, default adaptive) instead.
 * **Fix (PNG):** The encoder passed `0x1F` as "all filters". libpng's `PNG_ALL_FILTERS` is `0xF8`, so adaptive filtering never ran. It now does, which gives smaller files at the same level.

@@ -1,5 +1,5 @@
 name: imagekit_ffi
-description: High-performance image codecs for Flutter/Dart via Native Assets + FFI.
+description: Native image codecs for Dart and Flutter via FFI and native assets - JPEG, PNG, WebP, GIF, AVIF, JPEG XL, TIFF, BMP and QOI, with animation.
 version: 0.0.8
 homepage: https://github.com/zhukeev/imagekit_ffi
 issue_tracker: https://github.com/zhukeev/imagekit_ffi/issues

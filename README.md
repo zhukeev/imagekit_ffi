@@ -1,7 +1,7 @@
 # imagekit_ffi
 
 High-performance image codecs for Flutter/Dart via Native Assets + FFI.  
-Currently ships fast, production-grade **JPEG**, **PNG**, and **WebP** encode/decode APIs, plus lossless/lossy transforms where supported. Works on Android, iOS, macOS, Windows, and Linux.
+Encode and decode **JPEG**, **PNG**, **WebP**, **GIF**, **AVIF**, **JPEG XL**, **TIFF**, **BMP** and **QOI**, with animation for WebP, GIF, AVIF and JPEG XL. All native libraries are built from pinned sources. Works on Android, iOS, macOS, Windows, and Linux.
 
 > SDK constraint: `>=3.9.0 <4.0.0`
 
@@ -25,6 +25,24 @@ Currently ships fast, production-grade **JPEG**, **PNG**, and **WebP** encode/de
   - Decode → RGB(A)/BGR(A)/GRAY
   - Encode lossy/lossless; optional “near-lossless” when approximating 4:4:4
   - Pixel-domain transforms (rotate/flip/crop) with re-encode
+
+- **GIF (giflib):** decode (disposal and transparency composited) and encode, including animation. Exact palette for ≤ 256 colours, median-cut quantisation otherwise.
+
+- **AVIF (libavif + libaom):**
+  - Decode (8-bit output; 10/12-bit scaled), straight alpha
+  - Encode at `quality` 0–100 (100 = lossless), 4:4:4 / 4:2:2 / 4:2:0, gray, `speed`
+  - Image sequences (animation)
+
+- **JPEG XL (libjxl):**
+  - Decode (orientation applied, lossy images as sRGB) and encode at `quality` 0–100 (100 = lossless), `effort`
+  - Animation
+  - **Lossless JPEG recompression** (`fromJpeg`) and bit-exact rebuild of the original JPEG (`toJpeg`)
+
+- **TIFF (libtiff + zlib):** decode the first page (8-bit gray/RGB(A) exactly; palette, 1/4/16-bit, CMYK, YCbCr, tiled via libtiff's RGBA reader), encode gray/RGB/RGBA with no compression, LZW, Deflate or PackBits, `pageCount`.
+
+- **BMP** (1–32-bit, RLE4/RLE8, bitfields; writes 24/32-bit or 8-bit gray) and **QOI** (reference `qoi.h`): no third-party library beyond a single header.
+
+- **Format detection:** `ImageFormat.detect(bytes)` and `ImageFormat.codec()`.
 
 - **Fast & small:** Native C bindings with minimal glue.  
 - **Native Assets:** Artifacts are auto-packaged by Flutter; no manual CMake in your app.
@@ -90,6 +108,30 @@ final webpOut = webp.encode(
 );
 ```
 
+More formats:
+
+```dart
+// Any supported format → RGBA, picked from the bytes:
+final codec = ImageFormat.detect(bytes)?.codec();
+
+// AVIF and JPEG XL (100 = lossless):
+final avif = AvifCodec(speed: 6).encode(rgba, width, height, quality: 75);
+final jxl = JxlCodec(effort: 7).encode(rgba, width, height, quality: 90);
+
+// Shrink an existing JPEG by ~20 % without touching its pixels, and get the
+// exact original bytes back later:
+final smaller = JxlCodec().fromJpeg(jpegBytes);
+final original = JxlCodec().toJpeg(smaller);
+
+// Animation (WebP, GIF, AVIF, JPEG XL): loopCount is total plays, 0 = forever.
+final anim = GifCodec().decodeAnimation(gifBytes);
+final webpAnim = WebpKit().encodeAnimation(anim, quality: 80);
+
+// TIFF with a chosen compression:
+final tif = TiffCodec().encode(rgba, width, height,
+    compression: TiffCompression.lzw);
+```
+
 ### Convert file format (codec → codec)
 
 ```dart
@@ -107,7 +149,8 @@ void convert(ImageCodec fromCodec, ImageCodec toCodec, List<int> bytes, String o
 
 - `rgb`, `bgr` (3 bytes/pixel)  
 - `rgba`, `bgra`, `argb`, `abgr` (4 bytes/pixel)  
-- `gray` (1 byte/pixel; WebP decodes via Y-plane)
+- `rgbx`, `bgrx`, `xrgb`, `xbgr` (4 bytes/pixel; X is ignored on encode and 255 on decode)  
+- `gray` (1 byte/pixel; BT.601 luma when decoding colour images)
 
 Pitch/stride defaults to “tight”; pass custom pitch to encoders if needed.
 
@@ -159,14 +202,23 @@ hooks:
       webp:
         enabled: true
         # Or pick a source map (see below)
+
+      gif:  { enabled: true }   # giflib
+      tiff: { enabled: true }   # libtiff (+ zlib)
+      avif: { enabled: true }   # libavif + libaom (largest: ~7 MB per ABI)
+      jxl:  { enabled: true }   # libjxl + highway, brotli, lcms2 (~3.6 MB)
+      bmp:  { enabled: true }   # own code, ~50 KB
+      qoi:  { enabled: true }   # own code, ~50 KB
 ```
+
+Sizes are for one macOS arm64 library. AVIF bundles the libaom encoder; turn AVIF or JPEG XL off if you don't need them.
 
 - Setting `enabled: false` **excludes** that codec’s native binary from the build → smaller app.
 - Turn off PNG/WebP if you only need JPEG, etc.
 
 ### Skip specific platforms (`skip_platform`)
 
-Keep a codec enabled globally but skip building it on certain targets (works for `turbo_jpeg`, `libpng` and `webp`).
+Keep a codec enabled globally but skip building it on certain targets (works for every codec key above).
 Accepts a string or list with any of: `android`, `ios`, `macos`, `linux`, `windows`.
 
 ```yaml
@@ -325,13 +377,8 @@ hooks:
 
 ## Roadmap
 
-Planned additional formats (subject to licensing & portability review):
-
-- **AVIF** (libavif + aom/dav1d)
-- **HEIF/HEIC** (libheif)
-- **TIFF** (libtiff)
-- **GIF** (giflib)
-- **BMP** and simple PPM/PGM paths for utilities
+- Native builds of the new formats on Windows, Linux, Android and iOS (developed and tested on macOS first).
+- HEIC is not planned: the HEVC patents and the GPL x265 encoder make it a poor fit for an MIT package.
 
 ---
 
@@ -346,3 +393,8 @@ MIT License — see [LICENSE](https://github.com/zhukeev/imagekit_ffi/blob/main/
 - [libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo)
 - [libpng](https://www.libpng.org/)
 - [libwebp & sharpyuv](https://chromium.googlesource.com/webm/libwebp/)
+- [giflib](https://giflib.sourceforge.net/) (MIT)
+- [libtiff](https://libtiff.gitlab.io/libtiff/) (libtiff licence) and [zlib](https://zlib.net/)
+- [libavif](https://github.com/AOMediaCodec/libavif) (BSD-2) and [libaom](https://aomedia.googlesource.com/aom/) (BSD-2 with the AOMedia patent licence)
+- [libjxl](https://github.com/libjxl/libjxl) (BSD-3), [highway](https://github.com/google/highway) (Apache-2.0 / BSD-3), [brotli](https://github.com/google/brotli) (MIT), [Little CMS](https://github.com/mm2/Little-CMS) (MIT)
+- [qoi.h](https://github.com/phoboslab/qoi) (MIT)
