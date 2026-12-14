@@ -4,16 +4,20 @@ import '../helpers/defines/defines.dart';
 
 String _defaultUrl(String v) => 'https://upstream.example/lib-$v.tar.gz';
 
-LibDefines _defines({required LibSource source, String? userSha, String? pinned = 'pinned', String? tarballUri}) =>
-    LibDefines(
-      version: '1.0.0',
-      source: source,
-      defaultUrlBuilder: _defaultUrl,
-      enabled: true,
-      tarballUri: tarballUri,
-      tarballSha256: userSha,
-      pinnedSha256: pinned,
-    );
+LibDefines _defines({
+  required LibSource source,
+  String? userSha,
+  String? pinned = 'pinned',
+  String? tarballUri,
+}) => LibDefines(
+  version: '1.0.0',
+  source: source,
+  defaultUrlBuilder: _defaultUrl,
+  enabled: true,
+  tarballUri: tarballUri,
+  tarballSha256: userSha,
+  pinnedSha256: pinned,
+);
 
 void main() {
   group('downloadSha256', () {
@@ -23,20 +27,36 @@ void main() {
     });
 
     test('pinned digest is NOT applied to a custom URL', () {
-      final d = _defines(source: LibSource.download(url: 'https://mirror.example/patched.tar.gz'));
+      final d = _defines(
+        source: LibSource.download(
+          url: 'https://mirror.example/patched.tar.gz',
+        ),
+      );
       expect(d.downloadSha256, isNull);
     });
 
     test('user digest wins over pin, source digest wins over both', () {
-      expect(_defines(source: LibSource.download(url: _defaultUrl('1.0.0')), userSha: 'user').downloadSha256, 'user');
       expect(
-        _defines(source: LibSource.download(url: _defaultUrl('1.0.0'), sha256: 'src'), userSha: 'user').downloadSha256,
+        _defines(
+          source: LibSource.download(url: _defaultUrl('1.0.0')),
+          userSha: 'user',
+        ).downloadSha256,
+        'user',
+      );
+      expect(
+        _defines(
+          source: LibSource.download(url: _defaultUrl('1.0.0'), sha256: 'src'),
+          userSha: 'user',
+        ).downloadSha256,
         'src',
       );
     });
 
     test('user digest applies to a custom URL', () {
-      final d = _defines(source: LibSource.download(url: 'https://mirror.example/x.tar.gz'), userSha: 'user');
+      final d = _defines(
+        source: LibSource.download(url: 'https://mirror.example/x.tar.gz'),
+        userSha: 'user',
+      );
       expect(d.downloadSha256, 'user');
     });
   });
@@ -49,11 +69,19 @@ void main() {
         tarballUri: 'https://mirror.example/x.tar.gz',
         defaultUrl: _defaultUrl('1.0.0'),
       );
-      expect(_defines(source: s).downloadUrl, 'https://mirror.example/x.tar.gz');
+      expect(
+        _defines(source: s).downloadUrl,
+        'https://mirror.example/x.tar.gz',
+      );
     });
 
     test('falls back to the default URL', () {
-      final s = LibDefines.sourceFrom(const {}, ctxKey: 'x', tarballUri: null, defaultUrl: _defaultUrl('1.0.0'));
+      final s = LibDefines.sourceFrom(
+        const {},
+        ctxKey: 'x',
+        tarballUri: null,
+        defaultUrl: _defaultUrl('1.0.0'),
+      );
       expect(_defines(source: s).downloadUrl, _defaultUrl('1.0.0'));
     });
   });
@@ -61,26 +89,51 @@ void main() {
   group('parseTarballSha256', () {
     test('reads sha256 / tarball_sha256 from a codec-scoped block', () {
       expect(LibDefines.parseTarballSha256({'sha256': 'a'}, scoped: true), 'a');
-      expect(LibDefines.parseTarballSha256({'tarball_sha256': 'b'}, scoped: true), 'b');
+      expect(
+        LibDefines.parseTarballSha256({'tarball_sha256': 'b'}, scoped: true),
+        'b',
+      );
     });
 
     test('ignores digests from the flat (shared) layout', () {
-      expect(LibDefines.parseTarballSha256({'sha256': 'a'}, scoped: false), isNull);
+      expect(
+        LibDefines.parseTarballSha256({'sha256': 'a'}, scoped: false),
+        isNull,
+      );
     });
   });
 
   group('parseAndroidApiLevel', () {
     test('accepts ints and numeric strings', () {
-      expect(LibDefines.parseAndroidApiLevel({'api_level': 24}, ctxKey: 'x'), 24);
-      expect(LibDefines.parseAndroidApiLevel({'api_level': ' 26 '}, ctxKey: 'x'), 26);
+      expect(
+        LibDefines.parseAndroidApiLevel({'api_level': 24}, ctxKey: 'x'),
+        24,
+      );
+      expect(
+        LibDefines.parseAndroidApiLevel({'api_level': ' 26 '}, ctxKey: 'x'),
+        26,
+      );
       expect(LibDefines.parseAndroidApiLevel({}, ctxKey: 'x'), isNull);
     });
 
     test('rejects out-of-range or non-numeric values', () {
-      expect(() => LibDefines.parseAndroidApiLevel({'api_level': 0}, ctxKey: 'x'), throwsStateError);
-      expect(() => LibDefines.parseAndroidApiLevel({'api_level': -1}, ctxKey: 'x'), throwsStateError);
-      expect(() => LibDefines.parseAndroidApiLevel({'api_level': 99}, ctxKey: 'x'), throwsStateError);
-      expect(() => LibDefines.parseAndroidApiLevel({'api_level': 'abc'}, ctxKey: 'x'), throwsStateError);
+      expect(
+        () => LibDefines.parseAndroidApiLevel({'api_level': 0}, ctxKey: 'x'),
+        throwsStateError,
+      );
+      expect(
+        () => LibDefines.parseAndroidApiLevel({'api_level': -1}, ctxKey: 'x'),
+        throwsStateError,
+      );
+      expect(
+        () => LibDefines.parseAndroidApiLevel({'api_level': 99}, ctxKey: 'x'),
+        throwsStateError,
+      );
+      expect(
+        () =>
+            LibDefines.parseAndroidApiLevel({'api_level': 'abc'}, ctxKey: 'x'),
+        throwsStateError,
+      );
     });
   });
 

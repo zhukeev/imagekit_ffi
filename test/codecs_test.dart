@@ -36,7 +36,13 @@ void main() {
       });
 
       test('encode → header → decode round-trip', () {
-        final encoded = codec.encode(rgba, w, h, subsampling: Subsampling.y420, quality: 90);
+        final encoded = codec.encode(
+          rgba,
+          w,
+          h,
+          subsampling: Subsampling.y420,
+          quality: 90,
+        );
         expect(encoded, isNotEmpty);
 
         final header = codec.getHeader(encoded);
@@ -51,13 +57,22 @@ void main() {
 
   test('png round-trip is lossless', () {
     final png = PngKit();
-    final decoded = png.decode(png.encode(rgba, w, h), pixelFormat: PixelFormat.rgba);
+    final decoded = png.decode(
+      png.encode(rgba, w, h),
+      pixelFormat: PixelFormat.rgba,
+    );
     expect(decoded, rgba);
   });
 
   test('webp s444 (lossless path) encodes', () {
     final webp = WebpKit();
-    final encoded = webp.encode(rgba, w, h, subsampling: Subsampling.s444, quality: 100);
+    final encoded = webp.encode(
+      rgba,
+      w,
+      h,
+      subsampling: Subsampling.s444,
+      quality: 100,
+    );
     expect(webp.getHeader(encoded).width, w);
   });
 
@@ -89,17 +104,33 @@ void main() {
     });
 
     test('rejects strides smaller than the plane width', () {
-      expect(() => tj.compressFromYuv420PlanesPtr(y, w - 1, u, cw, v, cw, w, h), throwsArgumentError);
-      expect(() => tj.compressFromYuv420PlanesPtr(y, w, u, cw - 1, v, cw, w, h), throwsArgumentError);
+      expect(
+        () => tj.compressFromYuv420PlanesPtr(y, w - 1, u, cw, v, cw, w, h),
+        throwsArgumentError,
+      );
+      expect(
+        () => tj.compressFromYuv420PlanesPtr(y, w, u, cw - 1, v, cw, w, h),
+        throwsArgumentError,
+      );
     });
 
     test('rejects negative strides and bad dimensions', () {
-      expect(() => tj.compressFromYuv420PlanesPtr(y, -w, u, cw, v, cw, w, h), throwsArgumentError);
-      expect(() => tj.compressFromYuv420PlanesPtr(y, w, u, cw, v, cw, 0, h), throwsArgumentError);
+      expect(
+        () => tj.compressFromYuv420PlanesPtr(y, -w, u, cw, v, cw, w, h),
+        throwsArgumentError,
+      );
+      expect(
+        () => tj.compressFromYuv420PlanesPtr(y, w, u, cw, v, cw, 0, h),
+        throwsArgumentError,
+      );
     });
 
     test('rejects null pointers', () {
-      expect(() => tj.compressFromYuv420PlanesPtr(ffi.nullptr, w, u, cw, v, cw, w, h), throwsArgumentError);
+      expect(
+        () =>
+            tj.compressFromYuv420PlanesPtr(ffi.nullptr, w, u, cw, v, cw, w, h),
+        throwsArgumentError,
+      );
     });
   });
 }
