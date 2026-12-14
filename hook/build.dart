@@ -47,6 +47,18 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
       sources: ['native/bmp/ik_bmp.c'],
       headers: ['native/bmp/ik_bmp.h', 'native/common/ik_pixel.h'],
     ),
+    GlueBuild(
+      input,
+      output,
+      key: 'qoi',
+      assetName: 'src/qoi/qoi.dart',
+      sources: ['native/qoi/ik_qoi.c'],
+      headers: [
+        'native/qoi/ik_qoi.h',
+        'native/qoi/third_party/qoi.h',
+        'native/common/ik_pixel.h',
+      ],
+    ),
   ]) {
     if (glue.isEnabledFor(os)) {
       await glue.runBuild();

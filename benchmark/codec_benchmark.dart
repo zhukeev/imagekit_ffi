@@ -35,6 +35,8 @@ void main(List<String> args) {
     'imagekit jpeg q90': TurboJpeg(),
     'imagekit png': PngKit(),
     'imagekit webp q90': WebpKit(),
+    'imagekit qoi': QoiCodec(),
+    'imagekit bmp': BmpCodec(),
   };
   for (final MapEntry(key: name, value: codec) in codecs.entries) {
     late Uint8List encoded;

@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:imagekit_ffi/imagekit_ffi.dart';
 import 'package:test/test.dart';
 
+import 'support/conformance.dart';
+
 /// Builds a BMP with a BITMAPINFOHEADER (or core header when [core]).
 Uint8List _bmp({
   required int w,
@@ -54,6 +56,8 @@ Uint8List _bmp({
 }
 
 void main() {
+  codecConformance('bmp', BmpCodec.new);
+
   final bmp = BmpCodec();
 
   test('reports a version', () => expect(bmp.versionString(), isNotEmpty));
