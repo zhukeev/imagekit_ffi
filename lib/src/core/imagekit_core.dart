@@ -159,6 +159,10 @@ abstract class ImageCodec {
 }
 
 /// Simple factory to pick a codec by signature or file extension.
+@Deprecated(
+  'Use ImageFormat.detect(bytes)?.codec(), which knows every format. '
+  'Will be removed in 0.2.0.',
+)
 class ImageCodecs {
   static bool _isPng(Uint8List bytes) =>
       bytes.length >= 8 &&
