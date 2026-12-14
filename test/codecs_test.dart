@@ -148,6 +148,8 @@ void main() {
       quality: 100,
     );
     expect(webp.getHeader(encoded).width, w);
+    // Must be bit-exact, alpha and RGB under transparent pixels included.
+    expect(webp.decode(encoded), rgba);
   });
 
   group('TurboJpeg.compressFromYuv420PlanesPtr', () {

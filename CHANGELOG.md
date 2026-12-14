@@ -3,6 +3,8 @@
 * **Breaking (JPEG):** `TurboJpeg.decode` and `encode` default to `PixelFormat.rgba`, like the `ImageCodec` interface and the other codecs (they defaulted to `rgb`). Pass `pixelFormat: PixelFormat.rgb` to keep the old behaviour.
 * **Breaking (PNG):** `quality` no longer sets the zlib level (90 meant level 8, which is very slow). Use the new `compressionLevel` (0–9, default 6) and `filters` (`PngFilters`, default adaptive) instead.
 * **Fix (PNG):** The encoder passed `0x1F` as "all filters". libpng's `PNG_ALL_FILTERS` is `0xF8`, so adaptive filtering never ran. It now does, which gives smaller files at the same level.
+* **Fix (WebP):** Lossless encoding (`subsampling: Subsampling.s444`) was not lossless: pixels were imported as YUV 4:2:0 before the lossless encoder ran. They are now imported as ARGB, with `exact` set so RGB under transparent pixels is kept too.
+* **Fix (WebP):** `transform` used its own op and crop numbering, so `rot90` flipped vertically and `XformOptions.crop` was ignored. It now uses the Dart `TransformOp`/`XformOptions` values, and lossless sources stay lossless instead of being re-encoded at lossy quality 90.
 * **Perf:** Decode and encode results wrap native memory with a finalizer instead of being copied into Dart. Decoders read the header from the same native copy of the input instead of copying it twice. Inputs are copied without zero-filling first. On an 850×566 photo: JPEG decode 271 → 776 MP/s, JPEG encode 353 → 517 MP/s, PNG encode (default settings) 0.6 → 2.9 MP/s.
 * **Deps:** `hooks` / `code_assets` ^2.2.0 and `native_toolchain_c` ^0.19.6.
 * **Fix (macOS/iOS):** The CMake deployment target keeps the minor version (for example `10.15`) instead of rounding down to `.0`.

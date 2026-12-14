@@ -54,9 +54,9 @@ IK_EXPORT int ik_webp_encode_from_pixels_ex(const uint8_t* pixels,
 // - Apply rotate/flip/transpose and optional crop
 // - Encode back to WebP (quality=90 by default inside)
 //
-// `op` follows the shared TransformOp enum used in Dart (0=none, 1=rot90,
-// 2=rot180, 3=rot270, 4=flipH, 5=flipV, 6=transpose, 7=transverse).
-// Crop is applied if cropW>0 && cropH>0 starting at (cropX,cropY).
+// `op` follows the Dart TransformOp enum (0=none, 1=hflip, 2=vflip,
+// 3=transpose, 4=transverse, 5=rot90, 6=rot180, 7=rot270). Crop is applied
+// when `options` has XformOptions.crop (1 << 2) and cropW/cropH > 0.
 IK_EXPORT int ik_webp_transform_simple(const uint8_t* data, int len,
                                        int op, int options,
                                        int cropX, int cropY, int cropW, int cropH,

@@ -25,17 +25,18 @@
 #define IK_FMT_ARGB 10
 
 // ---------------- Transform ops (align with your TransformOp in Dart) ---------
+/* Must match the Dart TransformOp enum values. */
 #define IK_XF_NONE 0
-#define IK_XF_ROT90 1
-#define IK_XF_ROT180 2
-#define IK_XF_ROT270 3
-#define IK_XF_HFLIP 4
-#define IK_XF_VFLIP 5
-#define IK_XF_TRANSPOSE 6
-#define IK_XF_TRANSVERSE 7
+#define IK_XF_HFLIP 1
+#define IK_XF_VFLIP 2
+#define IK_XF_TRANSPOSE 3
+#define IK_XF_TRANSVERSE 4
+#define IK_XF_ROT90 5
+#define IK_XF_ROT180 6
+#define IK_XF_ROT270 7
 
 // Options bitmask (subset used here)
-#define IK_XF_OPT_CROP (1 << 0)
+#define IK_XF_OPT_CROP (1 << 2) /* XformOptions.crop */
 
 // ---------------- Error helper ------------------------------------------------
 static void err_set(char *dst, int cap, const char *msg)
@@ -304,6 +305,7 @@ IK_EXPORT int32_t ik_webp_encode_from_pixels_ex(const uint8_t *pixels,
   if (want_lossless)
   {
     cfg.lossless = 1;
+    cfg.exact = 1; // keep RGB under fully transparent pixels
     // If quality < 100, expose near-lossless to approximate 4:4:4 with fidelity control.
     if (quality >= 0 && quality <= 100)
       cfg.near_lossless = quality;
@@ -324,6 +326,9 @@ IK_EXPORT int32_t ik_webp_encode_from_pixels_ex(const uint8_t *pixels,
   }
   pic.width = width;
   pic.height = height;
+  // Lossless must import as ARGB: without use_argb the import converts to
+  // YUV 4:2:0 first and the "lossless" output is not lossless.
+  pic.use_argb = cfg.lossless;
 
   if (!import_picture(&pic, pixels, width, height, pitch, pixel_format,
                       (char *)err, err_cap))
@@ -510,6 +515,11 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
     err_set((char *)err, err_cap, "WebPGetInfo failed");
     return -2;
   }
+  // Keep the source's mode: a lossless WebP stays lossless after a rotate.
+  WebPBitstreamFeatures features;
+  const int src_lossless =
+      WebPGetFeatures(data, (size_t)len, &features) == VP8_STATUS_OK &&
+      features.format == 2;
 
   // Decode to RGBA tight
   uint8_t *rgba = WebPDecodeRGBA(data, len, &w, &h);
@@ -645,12 +655,13 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
     return -11;
   }
 
-  // Re-encode RGBA as lossy 420 (quality 90). If you want to pass through
-  // quality/subsampling externally, extend the signature similarly to PNG.
+  // Re-encode in the source's mode: lossless (exact, keeping RGB under
+  // transparent pixels) or lossy quality 90.
   WebPConfig cfg;
   WebPConfigInit(&cfg);
-  cfg.lossless = 0;
-  cfg.quality = 90.f;
+  cfg.lossless = src_lossless;
+  cfg.exact = src_lossless;
+  cfg.quality = src_lossless ? 75.f : 90.f;
   cfg.method = 4;
   cfg.use_sharp_yuv = 1;
 
@@ -658,6 +669,7 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
   WebPPictureInit(&pic);
   pic.width = w;
   pic.height = h;
+  pic.use_argb = cfg.lossless; // see ik_webp_encode_from_pixels_ex
   if (!WebPPictureImportRGBA(&pic, rgba, w * 4))
   {
     WebPFree(rgba);
