@@ -11,6 +11,41 @@
 /* Total decoded bytes across all frames are capped at 1 GiB. */
 #define IK_ANIM_MAX_BYTES ((uint64_t)1 << 30)
 
+/* First displayed frame of an animation as tight RGBA (used by the still
+ * decoder, so decode() works on animated files like the other codecs). */
+int ik_webp_anim_first_rgba(const uint8_t *data, int len, uint8_t *rgba,
+                            int w, int h, char *err, int err_cap) {
+  WebPAnimDecoderOptions opt;
+  if (!WebPAnimDecoderOptionsInit(&opt)) {
+    ik_set_err(err, err_cap, "libwebp version mismatch");
+    return -2;
+  }
+  opt.color_mode = MODE_RGBA;
+  opt.use_threads = 1;
+  const WebPData wd = {data, (size_t)len};
+  WebPAnimDecoder *dec = WebPAnimDecoderNew(&wd, &opt);
+  if (!dec) {
+    ik_set_err(err, err_cap, "Not a valid WebP");
+    return -3;
+  }
+  WebPAnimInfo info;
+  uint8_t *buf = NULL;
+  int ts = 0;
+  int rc = 0;
+  if (!WebPAnimDecoderGetInfo(dec, &info) || (int)info.canvas_width != w ||
+      (int)info.canvas_height != h) {
+    ik_set_err(err, err_cap, "Output size does not match the WebP header");
+    rc = -4;
+  } else if (!WebPAnimDecoderGetNext(dec, &buf, &ts)) {
+    ik_set_err(err, err_cap, "WebP animation decode failed");
+    rc = -5;
+  } else {
+    memcpy(rgba, buf, (size_t)w * (size_t)h * 4);
+  }
+  WebPAnimDecoderDelete(dec);
+  return rc;
+}
+
 int ik_webp_anim_decode(const uint8_t *data, int len, uint8_t **out_frames,
                         int32_t **out_durations, int *out_count, int *out_w,
                         int *out_h, int *out_loop, uint8_t *err, int err_cap) {

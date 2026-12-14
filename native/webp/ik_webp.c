@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include "ik_webp.h"
+#include "../common/ik_pixel.h"
 #include "webp/decode.h"
 #include "webp/encode.h"
 
@@ -110,6 +111,9 @@ static WEBP_CSP_MODE csp_for_decode(int pixel_format)
   }
 }
 
+int ik_webp_anim_first_rgba(const uint8_t *data, int len, uint8_t *rgba,
+                            int w, int h, char *err, int err_cap);
+
 // ---------------- API: decode to pixels --------------------------------------
 IK_EXPORT int32_t ik_webp_decode_to_pixels(const uint8_t *data, int32_t len,
                                             uint8_t *out, int32_t out_pitch,
@@ -140,29 +144,44 @@ IK_EXPORT int32_t ik_webp_decode_to_pixels(const uint8_t *data, int32_t len,
   }
   if (out_pitch == 0) out_pitch = out_w * bpp;
 
-  if (pixel_format == IK_FMT_GRAY) {
-    // YUV decode into internal buffer, then copy Y -> out
-    cfg.output.colorspace = MODE_YUV;
-    cfg.output.is_external_memory = 0;  // libwebp allocates buffers
-
-    const VP8StatusCode st = WebPDecode(data, len, &cfg);
-    if (st != VP8_STATUS_OK) {
+  // Animated files (first frame), formats libwebp has no mode for, and gray
+  // (full-range BT.601 luma like the other codecs, not WebP's limited-range
+  // Y plane) go through tight RGBA and the shared converter.
+  WebPBitstreamFeatures feat;
+  const int animated = WebPGetFeatures(data, (size_t)len, &feat) ==
+                           VP8_STATUS_OK && feat.has_animation;
+  const int native_mode = pixel_format == IK_FMT_RGBA ||
+                          pixel_format == IK_FMT_BGRA ||
+                          pixel_format == IK_FMT_ARGB ||
+                          pixel_format == IK_FMT_RGB ||
+                          pixel_format == IK_FMT_BGR;
+  if (animated || !native_mode) {
+    if (!ik_pf_bpp(pixel_format) ||
+        ik_check_dims(out_w, out_h, (char *)err, err_cap)) {
+      err_set((char*)err, err_cap, "Unsupported pixel format for WebP");
+      return -4;
+    }
+    const size_t tight = (size_t)out_w * (size_t)out_h * 4;
+    uint8_t *rgba = (uint8_t *)malloc(tight);
+    if (!rgba) {
+      err_set((char*)err, err_cap, "Out of memory");
+      return -5;
+    }
+    int rc = 0;
+    if (animated) {
+      rc = ik_webp_anim_first_rgba(data, len, rgba, out_w, out_h, (char *)err,
+                                   err_cap);
+    } else if (!WebPDecodeRGBAInto(data, (size_t)len, rgba, tight,
+                                   out_w * 4)) {
       err_set((char*)err, err_cap, "WebPDecode failed");
-      WebPFreeDecBuffer(&cfg.output);
-      return -3;
+      rc = -3;
     }
-
-    const WebPYUVABuffer yuva = cfg.output.u.YUVA;
-    const uint8_t* srcY = yuva.y;
-    const int yStride = yuva.y_stride;
-    for (int y = 0; y < out_h; ++y) {
-      memcpy(out + (size_t)y * out_pitch, srcY + (size_t)y * yStride, (size_t)out_w);
-    }
-    WebPFreeDecBuffer(&cfg.output);
-    return 0;
+    if (rc == 0) ik_rgba_to_pf(rgba, out_w, out_h, out, out_pitch, pixel_format);
+    free(rgba);
+    return rc;
   }
 
-  // Non-GRAY: decode directly into external RGBA/BGRA/RGB...
+  // Decode directly into the caller's RGBA/BGRA/ARGB/RGB/BGR buffer.
   cfg.output.colorspace = csp_for_decode(pixel_format);
   cfg.output.is_external_memory = 1;
   cfg.output.u.RGBA.rgba   = out;
@@ -233,44 +252,13 @@ static int import_picture(WebPPicture* pic, const uint8_t* pixels,
     return 0;
   }
 
-  if (pixel_format == IK_FMT_ARGB) {
-    // Input per-pixel layout: A R G B  -> output RGBA
-    for (int y = 0; y < height; ++y) {
-      const uint8_t* s = pixels + (size_t)y * pitch;
-      uint8_t* d = tmp + (size_t)y * row_rgba;
-      for (int x = 0; x < width; ++x) {
-        const uint8_t A = s[0], R = s[1], G = s[2], B = s[3];
-        d[0] = R; d[1] = G; d[2] = B; d[3] = A;
-        s += 4; d += 4;
-      }
-    }
-  } else if (pixel_format == IK_FMT_ABGR) {
-    // Input per-pixel layout: A B G R  -> output RGBA
-    for (int y = 0; y < height; ++y) {
-      const uint8_t* s = pixels + (size_t)y * pitch;
-      uint8_t* d = tmp + (size_t)y * row_rgba;
-      for (int x = 0; x < width; ++x) {
-        const uint8_t A = s[0], B = s[1], G = s[2], R = s[3];
-        d[0] = R; d[1] = G; d[2] = B; d[3] = A;
-        s += 4; d += 4;
-      }
-    }
-  } else if (pixel_format == IK_FMT_GRAY) {
-    // Expand GRAY -> RGBA (A=255)
-    for (int y = 0; y < height; ++y) {
-      const uint8_t* s = pixels + (size_t)y * pitch;
-      uint8_t* d = tmp + (size_t)y * row_rgba;
-      for (int x = 0; x < width; ++x) {
-        const uint8_t g = s[x];
-        d[0] = g; d[1] = g; d[2] = g; d[3] = 255;
-        d += 4;
-      }
-    }
-  } else {
+  // ARGB, ABGR, XRGB, XBGR and GRAY: shared converter (X bytes → opaque).
+  if (!ik_pf_bpp(pixel_format)) {
     free(tmp);
     err_set(err, err_cap, "unsupported pixel_format");
     return 0;
   }
+  ik_pf_to_rgba(pixels, width, height, pitch, pixel_format, tmp);
 
   // Single import call from the temp RGBA buffer (tightly packed).
   const int ok = WebPPictureImportRGBA(pic, tmp, (int)row_rgba);

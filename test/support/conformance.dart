@@ -55,6 +55,28 @@ void codecConformance(
       }
     });
 
+    test('every pixel format means the same colours', () {
+      final ref = codec.decode(codec.encode(rgba, w, h));
+      for (final pf in PixelFormat.values.where(
+        (f) => !skipFormats.contains(f) && f != PixelFormat.gray,
+      )) {
+        final out = codec.decode(
+          codec.encode(_toFormat(ref, pf), w, h, pixelFormat: pf),
+        );
+        final alpha = _hasAlpha(pf);
+        final got = Uint8List(w * h * 4), want = Uint8List(w * h * 4);
+        for (var i = 0; i < w * h * 4; i += 4) {
+          for (var c = 0; c < 3; c++) {
+            got[i + c] = out[i + c];
+            want[i + c] = ref[i + c];
+          }
+          got[i + 3] = out[i + 3];
+          want[i + 3] = alpha ? ref[i + 3] : 255;
+        }
+        _expectClose(got, want, tolerance, reason: '$pf');
+      }
+    });
+
     test('honours a row pitch', () {
       const pitch = w * 4 + 12;
       final padded = Uint8List(pitch * h);
@@ -117,4 +139,36 @@ void _expectClose(
     sum += (got[i] - want[i]).abs();
   }
   expect(sum / got.length, lessThanOrEqualTo(tolerance), reason: reason);
+}
+
+bool _hasAlpha(PixelFormat pf) => const {
+  PixelFormat.rgba,
+  PixelFormat.bgra,
+  PixelFormat.abgr,
+  PixelFormat.argb,
+}.contains(pf);
+
+/// Independent RGBA → [pf] conversion (X bytes are 255).
+Uint8List _toFormat(Uint8List rgba, PixelFormat pf) {
+  final n = rgba.length ~/ 4, bpp = pf.bytesPerPixel;
+  final out = Uint8List(n * bpp);
+  for (var i = 0; i < n; i++) {
+    final r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+    final a = rgba[i * 4 + 3];
+    final px = switch (pf) {
+      PixelFormat.rgb => [r, g, b],
+      PixelFormat.bgr => [b, g, r],
+      PixelFormat.rgbx => [r, g, b, 255],
+      PixelFormat.bgrx => [b, g, r, 255],
+      PixelFormat.xbgr => [255, b, g, r],
+      PixelFormat.xrgb => [255, r, g, b],
+      PixelFormat.rgba => [r, g, b, a],
+      PixelFormat.bgra => [b, g, r, a],
+      PixelFormat.abgr => [a, b, g, r],
+      PixelFormat.argb => [a, r, g, b],
+      _ => throw UnsupportedError('$pf'),
+    };
+    out.setRange(i * bpp, i * bpp + bpp, px);
+  }
+  return out;
 }

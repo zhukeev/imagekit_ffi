@@ -277,6 +277,9 @@ int32_t tjx_compress_from_rgb(
     quality = 1;
   if (quality > 100)
     quality = 100;
+  /* libjpeg cannot turn grayscale input into a YCbCr JPEG. */
+  if (pf == TJPF_GRAY)
+    subsamp = TJSAMP_GRAY;
   unsigned long jpegSize = 0;
   int rc = tjCompress2(
       (tjhandle)enc,

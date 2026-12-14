@@ -136,7 +136,6 @@ static void swizzle_from_rgba(const uint8_t *src_rgba, uint8_t *dst, int pf, int
     }
     break;
   case 2: /* RGBA -> RGBX (opaque X) */
-  case 5: /* RGBA -> XRGB */
     for (int i = 0; i < pixels; ++i)
     {
       dst[4 * i + 0] = src_rgba[4 * i + 0];
@@ -145,14 +144,31 @@ static void swizzle_from_rgba(const uint8_t *src_rgba, uint8_t *dst, int pf, int
       dst[4 * i + 3] = 0xFF;
     }
     break;
+  case 5: /* RGBA -> XRGB */
+    for (int i = 0; i < pixels; ++i)
+    {
+      dst[4 * i + 0] = 0xFF;
+      dst[4 * i + 1] = src_rgba[4 * i + 0];
+      dst[4 * i + 2] = src_rgba[4 * i + 1];
+      dst[4 * i + 3] = src_rgba[4 * i + 2];
+    }
+    break;
   case 3: /* RGBA -> BGRX */
-  case 4: /* RGBA -> XBGR */
     for (int i = 0; i < pixels; ++i)
     {
       dst[4 * i + 0] = src_rgba[4 * i + 2];
       dst[4 * i + 1] = src_rgba[4 * i + 1];
       dst[4 * i + 2] = src_rgba[4 * i + 0];
       dst[4 * i + 3] = 0xFF;
+    }
+    break;
+  case 4: /* RGBA -> XBGR */
+    for (int i = 0; i < pixels; ++i)
+    {
+      dst[4 * i + 0] = 0xFF;
+      dst[4 * i + 1] = src_rgba[4 * i + 2];
+      dst[4 * i + 2] = src_rgba[4 * i + 1];
+      dst[4 * i + 3] = src_rgba[4 * i + 0];
     }
     break;
   case 8: /* RGBA -> BGRA */
@@ -222,7 +238,6 @@ static void swizzle_to_rgba(const uint8_t *src, uint8_t *dst_rgba, int pf, int p
     }
     break;
   case 2: /* RGBX -> RGBA (drop X) */
-  case 5: /* XRGB -> RGBA (drop X) */
     for (int i = 0; i < pixels; ++i)
     {
       dst_rgba[4 * i + 0] = src[4 * i + 0];
@@ -231,13 +246,30 @@ static void swizzle_to_rgba(const uint8_t *src, uint8_t *dst_rgba, int pf, int p
       dst_rgba[4 * i + 3] = 0xFF;
     }
     break;
+  case 5: /* XRGB -> RGBA (drop X) */
+    for (int i = 0; i < pixels; ++i)
+    {
+      dst_rgba[4 * i + 0] = src[4 * i + 1];
+      dst_rgba[4 * i + 1] = src[4 * i + 2];
+      dst_rgba[4 * i + 2] = src[4 * i + 3];
+      dst_rgba[4 * i + 3] = 0xFF;
+    }
+    break;
   case 3: /* BGRX -> RGBA (drop X) */
-  case 4: /* XBGR -> RGBA (drop X) */
     for (int i = 0; i < pixels; ++i)
     {
       dst_rgba[4 * i + 0] = src[4 * i + 2];
       dst_rgba[4 * i + 1] = src[4 * i + 1];
       dst_rgba[4 * i + 2] = src[4 * i + 0];
+      dst_rgba[4 * i + 3] = 0xFF;
+    }
+    break;
+  case 4: /* XBGR -> RGBA (drop X) */
+    for (int i = 0; i < pixels; ++i)
+    {
+      dst_rgba[4 * i + 0] = src[4 * i + 3];
+      dst_rgba[4 * i + 1] = src[4 * i + 2];
+      dst_rgba[4 * i + 2] = src[4 * i + 1];
       dst_rgba[4 * i + 3] = 0xFF;
     }
     break;
@@ -891,9 +923,50 @@ int32_t ik_png_encode_from_pixels_ex(
     return -1;
   }
 
+  if (bpp_for_pf(pf) == 0 || pf == 11 /* CMYK */)
+  {
+    set_err(err, err_len, "pixel format not supported");
+    return -1;
+  }
   int color_type = PNG_COLOR_TYPE_RGB;
   int channels = 3;
   pf_to_png(pf, &color_type, &channels);
+
+  /* libpng is fed RGB, RGBA or GRAY rows: repack every other layout. */
+  uint8_t *packed = NULL;
+  if (pf != 0 && pf != 6 && pf != 7)
+  {
+    packed = (uint8_t *)malloc((size_t)width * (size_t)height * (size_t)channels);
+    uint8_t *row_rgba = (uint8_t *)malloc((size_t)width * 4);
+    if (!packed || !row_rgba)
+    {
+      free(packed);
+      free(row_rgba);
+      set_err(err, err_len, "oom");
+      return -2;
+    }
+    for (int32_t y = 0; y < height; ++y)
+    {
+      swizzle_to_rgba(pixels + (size_t)y * (size_t)pitch, row_rgba, pf, width);
+      uint8_t *d = packed + (size_t)y * (size_t)width * (size_t)channels;
+      if (channels == 4)
+      {
+        memcpy(d, row_rgba, (size_t)width * 4);
+      }
+      else
+      {
+        for (int32_t x = 0; x < width; ++x)
+        {
+          d[3 * x + 0] = row_rgba[4 * x + 0];
+          d[3 * x + 1] = row_rgba[4 * x + 1];
+          d[3 * x + 2] = row_rgba[4 * x + 2];
+        }
+      }
+    }
+    free(row_rgba);
+    pixels = packed;
+    pitch = width * channels;
+  }
 
   png_structp png_ptr = NULL;
   png_infop info_ptr = NULL;
@@ -956,9 +1029,6 @@ int32_t ik_png_encode_from_pixels_ex(
   /* filter mask */
   png_set_filter(png_ptr, PNG_FILTER_TYPE_BASE, (int)filter_mask);
 
-  /* NB: если вход не RGBA, а BGRA/ABGR/ARGB — можно переставить каналы заранее.
-     Для чистоты/скорости делай это в Dart перед вызовом, либо добавь тут своп. */
-
   png_write_info(png_ptr, info_ptr);
   png_write_image(png_ptr, rows);
   png_write_end(png_ptr, info_ptr);
@@ -970,6 +1040,7 @@ int32_t ik_png_encode_from_pixels_ex(
   set_err(err, err_len, NULL);
 
 done:
+  free(packed);
   if (rows)
     free(rows);
   if (sink.buf)
