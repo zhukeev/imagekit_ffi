@@ -1,0 +1,18 @@
+# Publishes to pub.dev when a version tag (v1.2.3) is pushed.
+#
+# One-time setup on pub.dev (package admin page → Automated publishing):
+#   - Enable publishing from GitHub Actions
+#   - Repository: zhukeev/imagekit_ffi
+#   - Tag pattern: v{{version}}
+name: Publish to pub.dev
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+jobs:
+  publish:
+    permissions:
+      id-token: write # pub.dev authenticates the workflow with OIDC
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1

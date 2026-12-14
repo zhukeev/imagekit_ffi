@@ -1,3 +1,11 @@
+## 0.1.0 (unreleased)
+
+* **Deps:** `hooks` / `code_assets` ^2.2.0 and `native_toolchain_c` ^0.19.6.
+* **Fix (macOS/iOS):** The CMake deployment target keeps the minor version (for example `10.15`) instead of rounding down to `.0`.
+* **Fix (Windows):** `vcvarsall.bat` runs inside the hooks' restricted environment. Its arguments are no longer quoted, and the variables it needs (`COMSPEC`, `PATHEXT`, `ProgramFiles*`) are restored.
+* **Removed:** The unused `loadImageKitLib` helper. Libraries are loaded through native assets (`@Native`).
+* **Tooling:** CI runs format, analyze, pana and tests on Linux, macOS and Windows. Version tags publish to pub.dev automatically. `benchmark/codec_benchmark.dart` measures encode/decode throughput.
+
 ## 0.0.8
 
 * **Fix (Windows):** Native builds now work on Windows. They use MSVC from the Visual Studio developer environment (found through the hook input, vswhere, or known install paths, including VS 2026) and the static CRT (`/MT`) throughout. x64 and ARM64 targets are supported.
