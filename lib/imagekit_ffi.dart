@@ -4,3 +4,5 @@ export 'src/jpeg/turbo_jpeg.dart';
 export 'src/core/imagekit_core.dart';
 export 'src/png/png_kit.dart' show PngKit, PngFilters;
 export 'src/webp/webp.dart';
+export 'src/bmp/bmp.dart' show BmpCodec, BmpException;
+export 'src/core/rgba_transform.dart' show transformRgba;

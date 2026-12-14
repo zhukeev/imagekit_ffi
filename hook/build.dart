@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 import '../helpers/builders/turbo_jpeg_build.dart';
 import '../helpers/builders/png_build.dart';
 import '../helpers/builders/webp_build.dart';
+import '../helpers/builders/glue_build.dart';
 
 Future<void> main(List<String> args) => build(args, (input, output) async {
   hierarchicalLoggingEnabled = true;
@@ -34,5 +35,22 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
   if (webp.defines.isEnabledForOs(os)) {
     await webp.runBuild();
     log.info('webp glue built');
+  }
+
+  // 4) codecs that are only our own C code
+  for (final glue in [
+    GlueBuild(
+      input,
+      output,
+      key: 'bmp',
+      assetName: 'src/bmp/bmp.dart',
+      sources: ['native/bmp/ik_bmp.c'],
+      headers: ['native/bmp/ik_bmp.h', 'native/common/ik_pixel.h'],
+    ),
+  ]) {
+    if (glue.isEnabledFor(os)) {
+      await glue.runBuild();
+      log.info('${glue.key} glue built');
+    }
   }
 });
