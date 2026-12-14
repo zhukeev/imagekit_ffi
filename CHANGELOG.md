@@ -1,3 +1,19 @@
+## 0.0.8
+
+* **Fix (Windows):** Native builds now work on Windows. They use MSVC from the Visual Studio developer environment (found through the hook input, vswhere, or known install paths, including VS 2026) and the static CRT (`/MT`) throughout. x64 and ARM64 targets are supported.
+* **Fix (Windows):** The WebP glue DLL is built for the *target* OS and architecture (`/MACHINE` follows the target), not the host, so Android builds on a Windows machine no longer produce a Windows DLL.
+* **Fix (WebP):** The `ik_webp_encode_from_pixels_ex` prototype now matches its definition (`int32_t quality`), and `IK_EXPORT` was added for Windows symbol export.
+* **Fix (WebP):** Restored `-lm` on Android/Linux and the `vendored` source support.
+* **Feature (PNG):** zlib 1.3.1 is built from source (GitHub release, SHA-256 pinned) and linked statically, so the PNG library no longer depends on a shared `libz` at runtime.
+* **Feature:** Downloaded tarballs are checked against their SHA-256. The default upstream releases are pinned; custom URLs can set `sha256` / `tarball_sha256`. Sources already staged on disk are re-staged when the URL or digest changes.
+* **Feature:** New `android.api_level` user-define (21–40). By default, libraries now target the app's `minSdk` (the hook's `targetNdkApi`) instead of a hard-coded 21. Build directories are keyed by API level.
+* **Feature (JPEG):** `TurboJpeg.compressFromYuv420PlanesPtr` encodes from native planes with strides (zero-copy). Pointers, dimensions and strides are validated.
+* **Fix:** `tarball_uri` is honoured for every library (it was ignored for JPEG and PNG). macOS libraries use the hook's deployment target. Downloads close their HTTP client, and tar extraction rejects paths outside the target directory.
+* **Fix:** `enabled` also accepts `enable`, and `png` is accepted as an alias for `libpng` (matching what the README used to document).
+* **Docs:** The README now documents integrity checks, `android.api_level`, Windows requirements and the zero-copy YUV API.
+* **Tests:** Re-enabled the test suite with codec round-trip and build-configuration tests.
+* **Deps:** `hooks` / `code_assets` ^1.0.0, Dart SDK ^3.10.1, `lints` ^6.0.0, `crypto` added.
+
 ## 0.0.7
 
 * Feature: Added `skip_platform` user-define flag to skip building specific targets (android/ios/macos/linux/windows).

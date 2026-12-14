@@ -116,6 +116,12 @@ final planes = tj.decodeToYuv420(jpegBytes);
 final jpg = tj.compressFromYuv420Planes(
   planes.y, planes.u, planes.v, width, height, quality: 90,
 );
+
+// Zero-copy: encode straight from native (e.g. camera) buffers with strides.
+// Strides must be 0 (tight) or >= plane width (width for Y, (width+1)~/2 for U/V).
+final jpg2 = tj.compressFromYuv420PlanesPtr(
+  yPtr, yStride, uPtr, uStride, vPtr, vStride, width, height, quality: 90,
+);
 ```
 
 ---
@@ -132,28 +138,28 @@ hooks:
     imagekit_ffi:
       # JPEG (libjpeg-turbo)
       turbo_jpeg:
-        enable: true
+        enabled: true
         version: "3.1.2"
         # Shortcut for pinned download:
         tarball_uri: "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.2/libjpeg-turbo-3.1.2.tar.gz"
 
       # PNG (libpng)
-      png:
-        enable: true
+      libpng:
+        enabled: true
         # Or pick a source map (see below)
 
       # WebP (libwebp + sharpyuv)
       webp:
-        enable: true
+        enabled: true
         # Or pick a source map (see below)
 ```
 
-- Setting `enable: false` **excludes** that codec’s native binary from the build → smaller app.
+- Setting `enabled: false` **excludes** that codec’s native binary from the build → smaller app.
 - Turn off PNG/WebP if you only need JPEG, etc.
 
 ### Skip specific platforms (`skip_platform`)
 
-Keep a codec enabled globally but skip building it on certain targets (currently wired for the `turbo_jpeg` block).
+Keep a codec enabled globally but skip building it on certain targets (works for `turbo_jpeg`, `libpng` and `webp`).
 Accepts a string or list with any of: `android`, `ios`, `macos`, `linux`, `windows`.
 
 ```yaml
@@ -161,13 +167,13 @@ hooks:
   user_defines:
     imagekit_ffi:
       turbo_jpeg:
-        enable: true
+        enabled: true
         skip_platform: [ios, macos] # e.g. rely on system JPEG on Apple, still build elsewhere
 ```
 
 ### Choosing library source: **download** / **vendored** / **system**
 
-Each library (`turbo_jpeg`, `png`, `webp`, and optional `sharpyuv`) accepts a `source` map:
+Each library (`turbo_jpeg`, `libpng`, `webp`) accepts a `source` map:
 
 - **Download (recommended for reproducible builds)**
   ```yaml
@@ -175,7 +181,7 @@ Each library (`turbo_jpeg`, `png`, `webp`, and optional `sharpyuv`) accepts a `s
     user_defines:
       imagekit_ffi:
         webp:
-          enable: true
+          enabled: true
           source:
             download:
               url: "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.4.0.tar.gz"
@@ -186,8 +192,8 @@ Each library (`turbo_jpeg`, `png`, `webp`, and optional `sharpyuv`) accepts a `s
   hooks:
     user_defines:
       imagekit_ffi:
-        png:
-          enable: true
+        libpng:
+          enabled: true
           source:
             vendored:
               path: third_party/libpng-1.6.43
@@ -198,8 +204,8 @@ Each library (`turbo_jpeg`, `png`, `webp`, and optional `sharpyuv`) accepts a `s
   hooks:
     user_defines:
       imagekit_ffi:
-        png:
-          enable: true
+        libpng:
+          enabled: true
           source:
             system: true
   ```
@@ -210,7 +216,7 @@ Internally, the plugin parses the `source` map as follows:
 - `vendored.path` (required) → **Vendored**
 - `download.url` (required) → **Download**
 
-If you only need to bump **libjpeg-turbo** via fixed version + tarball (shortcut), the `version` + `tarball_uri` keys (shown above) are supported.
+As a shortcut, every library also accepts `version` + `tarball_uri` (used when no `source` map is given).
 
 #### Minimal JPEG-only example
 
@@ -219,16 +225,55 @@ hooks:
   user_defines:
     imagekit_ffi:
       turbo_jpeg:
-        enable: true
+        enabled: true
         version: "3.1.2"
         tarball_uri: "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.2/libjpeg-turbo-3.1.2.tar.gz"
-      png:
-        enable: false
+      libpng:
+        enabled: false
       webp:
-        enable: false
+        enabled: false
 ```
 
 > **Note:** On some platforms `libsharpyuv` is separately linked; when building WebP, the plugin links it automatically if needed.
+
+### Source integrity (SHA-256)
+
+Downloaded tarballs are verified before they are built:
+
+- The **default upstream release** of each library (and the zlib used by libpng) is pinned to a known SHA-256.
+- If you point to a **different URL** (mirror, patched tarball) the built-in pin is *not* applied — provide your own digest:
+
+```yaml
+hooks:
+  user_defines:
+    imagekit_ffi:
+      webp:
+        source:
+          download:
+            url: "https://mirror.example.com/libwebp-1.4.0.tar.gz"
+            sha256: "61f873ec69e3be1b99535634340d5bde750b2e4447caa1db9f61be3fd49ab1e5"
+      turbo_jpeg:
+        version: "3.1.1"
+        tarball_uri: "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.1/libjpeg-turbo-3.1.1.tar.gz"
+        tarball_sha256: "<sha256 of that tarball>"
+```
+
+Precedence: `source.download.sha256` → `tarball_sha256` / `sha256` (codec block) → built-in pin.
+Staged sources are re-verified (re-staged) whenever the URL or expected digest changes.
+
+### Android API level
+
+By default libraries are built for your app's `minSdk` (the NDK API level Flutter passes to the build hook).
+You can override it per library (valid range 21–40):
+
+```yaml
+hooks:
+  user_defines:
+    imagekit_ffi:
+      turbo_jpeg:
+        android:
+          api_level: 24
+```
 
 ---
 
@@ -240,6 +285,9 @@ hooks:
 
 - **“cannot locate symbol: pow” on Android:**  
   If you vendor/build your own libwebp and see a runtime `pow` resolution error, ensure it’s linked with the C math library (`-lm`). The plugin’s default build wires this in for Android/Linux when needed.
+
+- **Windows:** Requires Visual Studio (2019/2022/2026) with the C++ workload, plus CMake and Ninja on `PATH`.
+  Libraries are built with MSVC and the static CRT (`/MT`); x64 and ARM64 targets are supported.
 
 - **iOS/macOS:** Native Assets bundle the libraries; no extra steps. If you ever see a `*.dylib not found` error, clean the build and reinstall the app to refresh the Native Assets bundle.
 

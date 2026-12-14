@@ -1,11 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:archive/archive.dart';
 import 'package:code_assets/code_assets.dart';
 import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
-import 'package:archive/archive.dart';
-import 'package:archive/archive_io.dart';
+
+/// Paths of a CMake install produced by the `build*Static` helpers.
+///
+/// Keys: `root` (install prefix), `include`, `lib`.
+typedef InstallPaths = Map<String, String>;
 
 /// Base class for native library builders.
 /// Shares: download, tar.gz extraction, CMake build for macOS/iOS/Android,
@@ -41,42 +47,54 @@ abstract class LibBuilder {
 
   /* ---------------------------- Networking/IO ----------------------------- */
 
+  static String _sha256Of(File f) => sha256.convert(f.readAsBytesSync()).toString();
+
+  /// Downloads [url] into [dst]. When [expectedSha256] is given the file is
+  /// verified and deleted on mismatch.
   Future<File> downloadTo(File dst, Uri url, {String? expectedSha256}) async {
     logger.info('Downloading $url → ${dst.path}');
     dst.parent.createSync(recursive: true);
     final client = HttpClient();
-    final req = await client.getUrl(url);
-    final res = await req.close();
-    if (res.statusCode != 200) {
-      throw StateError('Failed to download $url (HTTP ${res.statusCode}).');
+    try {
+      final req = await client.getUrl(url);
+      final res = await req.close();
+      if (res.statusCode != 200) {
+        // Drain so the connection is released before we bail out.
+        await res.drain<void>();
+        throw StateError('Failed to download $url (HTTP ${res.statusCode}).');
+      }
+      final sink = dst.openWrite();
+      await res.pipe(sink);
+    } finally {
+      client.close(force: true);
     }
-    final sink = dst.openWrite();
-    await res.pipe(sink);
-    await sink.close();
 
     if (expectedSha256 != null && expectedSha256.isNotEmpty) {
-      final actual = sha256.convert(await dst.readAsBytes()).toString();
+      final actual = _sha256Of(dst);
       if (actual.toLowerCase() != expectedSha256.toLowerCase()) {
         try {
           await dst.delete();
         } catch (_) {}
-        throw StateError(
-          'SHA-256 mismatch for $url\n  expected: $expectedSha256\n  actual:   $actual',
-        );
+        throw StateError('SHA-256 mismatch for $url\n  expected: $expectedSha256\n  actual:   $actual');
       }
       logger.info('SHA-256 verified for ${dst.path}');
     }
     return dst;
   }
 
-  /// Extracts a `.tar.gz` file into [outDir].
+  /// Extracts a `.tar.gz` file into [outDir]. Entries escaping [outDir]
+  /// (absolute paths or `..`) are rejected.
   Future<void> extractTarGz(File tarGz, Directory outDir) async {
     logger.info('Extracting ${tarGz.path} → ${outDir.path}');
     final gzBytes = await tarGz.readAsBytes();
     final tarBytes = GZipDecoder().decodeBytes(gzBytes);
     final archive = TarDecoder().decodeBytes(tarBytes);
+    final root = p.normalize(p.absolute(outDir.path));
     for (final file in archive) {
-      final outPath = p.join(outDir.path, file.name);
+      final outPath = p.normalize(p.join(root, file.name));
+      if (!p.isWithin(root, outPath) && outPath != root) {
+        throw StateError('Refusing to extract "${file.name}" outside ${outDir.path}');
+      }
       if (file.isFile) {
         final f = File(outPath)..parent.createSync(recursive: true);
         await f.writeAsBytes(file.content as List<int>);
@@ -86,11 +104,91 @@ abstract class LibBuilder {
     }
   }
 
+  /// Stages library sources into `<ws>/src/<dirName>` and returns that path.
+  ///
+  /// - [vendoredPath]: copy sources from a local directory.
+  /// - otherwise download [downloadUrl] (verified against [sha256] if given)
+  ///   and extract it; the single top-level directory of the archive is
+  ///   renamed to [dirName] whatever it is called.
+  ///
+  /// A stamp file records how the tree was produced (source + digest). If an
+  /// existing tree has no stamp or a different one (e.g. sources staged by an
+  /// older version without verification, or the pinned digest changed), it is
+  /// discarded and re-staged.
+  Future<String> stageSources({
+    required Directory ws,
+    required String dirName,
+    String? vendoredPath,
+    required String downloadUrl,
+    String? sha256,
+  }) async {
+    final srcRoot = Directory(p.join(ws.path, 'src'))..createSync(recursive: true);
+    final dst = Directory(p.join(srcRoot.path, dirName));
+    final stampFile = File(p.join(srcRoot.path, '.$dirName.stamp'));
+    final expectedStamp = vendoredPath != null
+        ? 'vendored:${p.normalize(p.absolute(vendoredPath))}'
+        : 'download:$downloadUrl#sha256=${sha256?.toLowerCase() ?? '-'}';
+
+    if (dst.existsSync()) {
+      final stamp = stampFile.existsSync() ? stampFile.readAsStringSync().trim() : null;
+      if (stamp == expectedStamp) return dst.path;
+      logger.info('Re-staging $dirName (stamp ${stamp ?? 'missing'} != $expectedStamp)');
+      dst.deleteSync(recursive: true);
+    }
+    if (stampFile.existsSync()) stampFile.deleteSync();
+
+    if (vendoredPath != null) {
+      final from = Directory(vendoredPath);
+      if (!from.existsSync()) {
+        throw StateError('Vendored path not found: ${from.path}');
+      }
+      logger.info('Using vendored sources at ${from.path}');
+      await copyTree(from, dst);
+    } else {
+      final cache = Directory(p.join(ws.path, 'cache'))..createSync(recursive: true);
+      final tar = File(p.join(cache.path, '$dirName.tar.gz'));
+      // Reuse a cached tarball only if it can be verified.
+      final cachedOk = tar.existsSync() && sha256 != null && _sha256Of(tar).toLowerCase() == sha256.toLowerCase();
+      if (!cachedOk) {
+        await downloadTo(tar, Uri.parse(downloadUrl), expectedSha256: sha256);
+      }
+
+      final tmp = Directory(p.join(srcRoot.path, '.extract-$dirName'));
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      tmp.createSync(recursive: true);
+      await extractTarGz(tar, tmp);
+
+      final entries = tmp.listSync().where((e) => !p.basename(e.path).startsWith('.')).toList();
+      final Directory top;
+      if (entries.length == 1 && entries.single is Directory) {
+        top = entries.single as Directory;
+      } else {
+        // Archive without a single top-level folder: use the extract dir itself.
+        top = tmp;
+      }
+      await top.rename(dst.path);
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    }
+
+    stampFile.writeAsStringSync(expectedStamp);
+    logger.info('Sources staged → ${dst.path}');
+    return dst.path;
+  }
+
   /* --------------------------------- CMake -------------------------------- */
 
-  Future<void> cmake(List<String> args) async {
+  /// Runs cmake. When [env] is provided it is used as the *complete*
+  /// environment (it is expected to come from [getVsEnvironment] or
+  /// [Platform.environment]), avoiding duplicate `Path`/`PATH` keys on Windows.
+  Future<void> cmake(List<String> args, {Map<String, String>? env}) async {
     logger.info('> cmake ${args.join(' ')}');
-    final r = await Process.run('cmake', args);
+
+    final r = await Process.run(
+      'cmake',
+      args,
+      environment: env,
+      includeParentEnvironment: env == null,
+    );
     if (r.exitCode != 0) {
       stderr.write(r.stdout);
       stderr.write(r.stderr);
@@ -100,6 +198,158 @@ abstract class LibBuilder {
     if (out.isNotEmpty) logger.info(out);
     final err = (r.stderr ?? '').toString().trim();
     if (err.isNotEmpty) logger.info(err);
+  }
+
+  /* ------------------------------ MSVC / vcvars ----------------------------- */
+
+  static final Map<String, Map<String, String>> _vsEnvCache = {};
+
+  bool get _hostIsArm64 {
+    final env = Platform.environment;
+    final arch = env['PROCESSOR_ARCHITEW6432'] ?? env['PROCESSOR_ARCHITECTURE'] ?? '';
+    return arch.toUpperCase() == 'ARM64';
+  }
+
+  /// `vcvarsall.bat` argument for host → [target].
+  String _vcvarsallArg(Architecture target) {
+    final host = _hostIsArm64 ? 'arm64' : 'x64';
+    final tgt = switch (target) {
+      Architecture.arm64 => 'arm64',
+      Architecture.ia32 => 'x86',
+      _ => 'x64',
+    };
+    return host == tgt ? tgt : '${host}_$tgt';
+  }
+
+  /// `/MACHINE:` value for the target architecture.
+  String get msvcMachine => switch (input.config.code.targetArchitecture) {
+    Architecture.arm64 => 'ARM64',
+    Architecture.ia32 => 'X86',
+    _ => 'X64',
+  };
+
+  /// Locate a Visual Studio installation directory via vswhere or common paths.
+  List<String> _vsInstallDirs() {
+    final dirs = <String>[];
+    final pf86 = Platform.environment['ProgramFiles(x86)'] ?? r'C:\Program Files (x86)';
+    final pf = Platform.environment['ProgramFiles'] ?? r'C:\Program Files';
+    final vswhere = p.join(pf86, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+    if (File(vswhere).existsSync()) {
+      try {
+        final r = Process.runSync(vswhere, ['-latest', '-products', '*', '-property', 'installationPath']);
+        if (r.exitCode == 0) {
+          dirs.addAll(const LineSplitter().convert(r.stdout as String).map((l) => l.trim()).where((l) => l.isNotEmpty));
+        }
+      } catch (e) {
+        logger.fine('vswhere failed: $e');
+      }
+    }
+    // Fallback: well-known locations ("18" is Visual Studio 2026).
+    for (final base in [pf, pf86]) {
+      for (final ver in ['18', '2022', '2019']) {
+        for (final ed in ['Community', 'Professional', 'Enterprise', 'BuildTools']) {
+          dirs.add(p.join(base, 'Microsoft Visual Studio', ver, ed));
+        }
+      }
+    }
+    return dirs;
+  }
+
+  /// The developer prompt script + arguments to set up MSVC for the target.
+  ///
+  /// Prefers the one provided by the hook input (which is specific to the
+  /// target architecture), then falls back to `vcvarsall.bat <host_target>`.
+  ({String script, List<String> args})? _vcvarsInvocation() {
+    final cc = input.config.code.cCompiler;
+    if (cc != null && input.config.code.targetOS == OS.windows) {
+      final prompt = cc.windows.developerCommandPrompt;
+      if (prompt != null) {
+        final script = p.fromUri(prompt.script);
+        if (File(script).existsSync()) return (script: script, args: prompt.arguments);
+      }
+    }
+
+    final arg = _vcvarsallArg(input.config.code.targetArchitecture);
+    for (final dir in _vsInstallDirs()) {
+      final script = p.join(dir, 'VC', 'Auxiliary', 'Build', 'vcvarsall.bat');
+      if (File(script).existsSync()) return (script: script, args: [arg]);
+    }
+    return null;
+  }
+
+  /// Environment for MSVC builds targeting the current target architecture.
+  /// On non-Windows hosts returns [Platform.environment].
+  Future<Map<String, String>> getVsEnvironment() async {
+    if (!Platform.isWindows) return Platform.environment;
+
+    final inv = _vcvarsInvocation();
+    if (inv == null) {
+      logger.warning('Visual Studio developer prompt not found, using current environment');
+      return Platform.environment;
+    }
+
+    final cacheKey = '${inv.script}|${inv.args.join(' ')}';
+    final cached = _vsEnvCache[cacheKey];
+    if (cached != null) return cached;
+
+    logger.info('Running vcvars: ${inv.script} ${inv.args.join(' ')}');
+
+    final batchFile = File(
+      p.join(Directory.systemTemp.path, 'imagekit_vcvars_${pid}_${DateTime.now().microsecondsSinceEpoch}.bat'),
+    );
+    try {
+      final quotedArgs = inv.args.map((a) => '"$a"').join(' ');
+      await batchFile.writeAsString(
+        '@echo off\r\n'
+        'call "${inv.script}" $quotedArgs >nul 2>&1\r\n'
+        'if errorlevel 1 exit /b 1\r\n'
+        'set\r\n',
+      );
+
+      final result = await Process.run('cmd.exe', ['/c', batchFile.path]);
+      if (result.exitCode != 0) {
+        logger.warning('Failed to run vcvars (exit ${result.exitCode}): ${result.stderr}');
+        return Platform.environment;
+      }
+
+      final env = <String, String>{};
+      for (final line in const LineSplitter().convert(result.stdout as String)) {
+        final idx = line.indexOf('=');
+        if (idx <= 0) continue;
+        var key = line.substring(0, idx);
+        // Windows env keys are case-insensitive; normalise PATH so callers
+        // can rely on env['PATH'].
+        if (key.toUpperCase() == 'PATH') key = 'PATH';
+        env[key] = line.substring(idx + 1);
+      }
+
+      final lib = env['LIB'];
+      if (lib == null || lib.isEmpty) {
+        logger.warning('LIB not set after vcvars, environment may be incomplete');
+        return Platform.environment;
+      }
+
+      logger.info('VS environment loaded (LIB: ${lib.length > 80 ? '${lib.substring(0, 80)}...' : lib})');
+      return _vsEnvCache[cacheKey] = env;
+    } finally {
+      try {
+        if (batchFile.existsSync()) batchFile.deleteSync();
+      } catch (e) {
+        logger.fine('Failed to delete ${batchFile.path}: $e');
+      }
+    }
+  }
+
+  /// Resolve [exe] against the `PATH` of [env] (Process.run on Windows only
+  /// searches the parent process PATH).
+  String which(String exe, Map<String, String> env) {
+    final path = env['PATH'] ?? '';
+    for (final dir in path.split(Platform.isWindows ? ';' : ':')) {
+      if (dir.isEmpty) continue;
+      final candidate = p.join(dir, exe);
+      if (File(candidate).existsSync()) return candidate;
+    }
+    return exe;
   }
 
   Future<String> runAndRead(String exe, List<String> args, {String? cwd, Map<String, String>? env}) async {
@@ -120,8 +370,50 @@ abstract class LibBuilder {
     return '';
   }
 
+  InstallPaths _installPaths(Directory install) => {
+    'root': install.path,
+    'include': p.join(install.path, 'include'),
+    'lib': p.join(install.path, 'lib'),
+  };
+
+  /// Builds a static library for [input]'s target OS using the matching
+  /// `build*Static` helper. [androidApiLevel] null → hook's `targetNdkApi`.
+  Future<InstallPaths> buildStaticForTarget({
+    required String srcDir,
+    required Directory ws,
+    required String versionTag,
+    String? androidSdkRoot,
+    String? androidNdkRoot,
+    int? androidApiLevel,
+    List<String> extraDefs = const [],
+    List<String> windowsExtraDefs = const [],
+  }) {
+    final os = input.config.code.targetOS;
+    return switch (os) {
+      OS.macOS => buildMacStatic(srcDir: srcDir, ws: ws, versionTag: versionTag, extraDefs: extraDefs),
+      OS.linux => buildLinuxStatic(srcDir: srcDir, ws: ws, versionTag: versionTag, extraDefs: extraDefs),
+      OS.windows => buildWindowsStatic(
+        srcDir: srcDir,
+        ws: ws,
+        versionTag: versionTag,
+        extraDefs: [...extraDefs, ...windowsExtraDefs],
+      ),
+      OS.iOS => buildIOSStatic(srcDir: srcDir, ws: ws, versionTag: versionTag, extraDefs: extraDefs),
+      OS.android => buildAndroidStatic(
+        srcDir: srcDir,
+        ws: ws,
+        versionTag: versionTag,
+        androidSdkRoot: androidSdkRoot,
+        androidNdkRoot: androidNdkRoot,
+        apiLevel: androidApiLevel,
+        extraDefs: extraDefs,
+      ),
+      _ => throw UnsupportedError('Unsupported OS: $os'),
+    };
+  }
+
   /* --------------------------- Windows toolchains --------------------------- */
-  Future<Map<String, String>> buildWindowsStatic({
+  Future<InstallPaths> buildWindowsStatic({
     required String srcDir,
     required Directory ws,
     required String versionTag,
@@ -130,13 +422,33 @@ abstract class LibBuilder {
     final arch = switch (input.config.code.targetArchitecture) {
       Architecture.x64 => 'x64',
       Architecture.arm64 => 'ARM64',
-      Architecture.arm => 'ARM',
-      _ => 'x64',
+      Architecture.ia32 => 'x86',
+      _ => throw UnsupportedError('Unsupported Windows arch: ${input.config.code.targetArchitecture}'),
+    };
+
+    // CMake processor name for proper CPU detection
+    final processor = switch (input.config.code.targetArchitecture) {
+      Architecture.arm64 => 'ARM64',
+      Architecture.ia32 => 'X86',
+      _ => 'AMD64',
     };
 
     final build = Directory(p.join(ws.path, 'build', 'windows-$arch-$versionTag'))..createSync(recursive: true);
-
     final install = Directory(p.join(ws.path, 'install', 'windows-$arch-$versionTag'))..createSync(recursive: true);
+
+    // VS environment (LIB/INCLUDE/PATH) for the target architecture.
+    var vsEnv = await getVsEnvironment();
+
+    // Put MSVC's bin dirs first so nothing else on PATH shadows cl/link.
+    final pathParts = (vsEnv['PATH'] ?? '').split(';');
+    final msvcBins = pathParts.where((d) {
+      final l = d.toLowerCase();
+      return l.contains('msvc') && l.contains('bin');
+    }).toList();
+    if (msvcBins.isNotEmpty) {
+      vsEnv = Map<String, String>.from(vsEnv)
+        ..['PATH'] = [...msvcBins, ...pathParts.where((d) => !msvcBins.contains(d))].join(';');
+    }
 
     await cmake([
       '-S',
@@ -145,22 +457,32 @@ abstract class LibBuilder {
       build.path,
       '-G',
       'Ninja',
+      // Force MSVC even if clang/LLVM is on PATH (e.g. from Flutter tooling).
+      '-DCMAKE_C_COMPILER=cl',
+      '-DCMAKE_CXX_COMPILER=cl',
+      '-DCMAKE_SYSTEM_NAME=Windows',
+      '-DCMAKE_SYSTEM_PROCESSOR=$processor',
       '-DCMAKE_BUILD_TYPE=Release',
+      '-DBUILD_SHARED_LIBS=OFF',
       '-DENABLE_SHARED=OFF',
       '-DENABLE_STATIC=ON',
       '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
       '-DCMAKE_INSTALL_PREFIX=${install.path}',
+      // Force static CRT (/MT) - both via CMake policy and explicit flags
+      '-DCMAKE_POLICY_DEFAULT_CMP0091=NEW',
       '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded',
+      '-DCMAKE_C_FLAGS_RELEASE=/MT /O2 /Ob2 /DNDEBUG',
+      '-DCMAKE_CXX_FLAGS_RELEASE=/MT /O2 /Ob2 /DNDEBUG',
       ...extraDefs,
-    ]);
+    ], env: vsEnv);
 
-    await cmake(['--build', build.path, '--target', 'install', '--config', 'Release']);
+    await cmake(['--build', build.path, '--target', 'install', '--config', 'Release'], env: vsEnv);
 
-    return {'include': p.join(install.path, 'include'), 'lib': p.join(install.path, 'lib')};
+    return _installPaths(install);
   }
 
   /* --------------------------- Linux toolchains --------------------------- */
-  Future<Map<String, String>> buildLinuxStatic({
+  Future<InstallPaths> buildLinuxStatic({
     required String srcDir,
     required Directory ws,
     required String versionTag,
@@ -185,6 +507,7 @@ abstract class LibBuilder {
       '-G',
       'Ninja',
       '-DCMAKE_BUILD_TYPE=Release',
+      '-DBUILD_SHARED_LIBS=OFF',
       '-DENABLE_SHARED=OFF',
       '-DENABLE_STATIC=ON',
       '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
@@ -196,22 +519,24 @@ abstract class LibBuilder {
 
     await cmake(['--build', build.path, '--target', 'install', '-j']);
 
-    return {'include': p.join(install.path, 'include'), 'lib': p.join(install.path, 'lib')};
+    return _installPaths(install);
   }
 
   /* --------------------------- Apple toolchains --------------------------- */
 
-  Future<Map<String, String>> buildMacStatic({
+  Future<InstallPaths> buildMacStatic({
     required String srcDir,
     required Directory ws,
     required String versionTag,
     List<String> extraDefs = const [],
   }) async {
-    final build = Directory(p.join(ws.path, 'build', 'macos-$versionTag'))..createSync(recursive: true);
-    final install = Directory(p.join(ws.path, 'install', 'macos-$versionTag'))..createSync(recursive: true);
     final arch = input.config.code.targetArchitecture == Architecture.x64 ? 'x86_64' : 'arm64';
+    // Arch in the dir name so arm64/x86_64 builds don't share a CMake cache.
+    final build = Directory(p.join(ws.path, 'build', 'macos-$arch-$versionTag'))..createSync(recursive: true);
+    final install = Directory(p.join(ws.path, 'install', 'macos-$arch-$versionTag'))..createSync(recursive: true);
 
-    const minMacOs = '13.0';
+    // Match the deployment target the hook links the glue library with.
+    final minMacOs = '${input.config.code.macOS.targetVersion}.0';
 
     await cmake([
       '-S',
@@ -221,6 +546,7 @@ abstract class LibBuilder {
       '-G',
       'Ninja',
       '-DCMAKE_BUILD_TYPE=Release',
+      '-DBUILD_SHARED_LIBS=OFF',
       '-DENABLE_SHARED=OFF',
       '-DENABLE_STATIC=ON',
       '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
@@ -230,11 +556,10 @@ abstract class LibBuilder {
       ...extraDefs,
     ]);
     await cmake(['--build', build.path, '--target', 'install', '-j']);
-    return {'include': p.join(install.path, 'include'), 'lib': p.join(install.path, 'lib')};
-    // (Note: some projects also install frameworks; link static .a for simplicity.)
+    return _installPaths(install);
   }
 
-  Future<Map<String, String>> buildIOSStatic({
+  Future<InstallPaths> buildIOSStatic({
     required String srcDir,
     required Directory ws,
     required String versionTag,
@@ -267,6 +592,7 @@ abstract class LibBuilder {
       '-DCMAKE_SYSTEM_PROCESSOR=$arch',
       '-DCMAKE_OSX_DEPLOYMENT_TARGET=$minOs',
       '-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY',
+      '-DBUILD_SHARED_LIBS=OFF',
       '-DENABLE_SHARED=OFF',
       '-DENABLE_STATIC=ON',
       '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
@@ -275,7 +601,7 @@ abstract class LibBuilder {
       ...extraDefs,
     ]);
     await cmake(['--build', build.path, '--target', 'install', '--config', 'Release']);
-    return {'include': p.join(install.path, 'include'), 'lib': p.join(install.path, 'lib')};
+    return _installPaths(install);
   }
 
   /* ---------------------------- Android toolchain --------------------------- */
@@ -301,29 +627,31 @@ abstract class LibBuilder {
       Architecture.arm64 => 'arm64-v8a',
       Architecture.arm => 'armeabi-v7a',
       Architecture.x64 => 'x86_64',
+      Architecture.ia32 => 'x86',
       _ => throw UnsupportedError('Unsupported Android arch: $arch'),
     };
   }
 
-  Future<Map<String, String>> buildAndroidStatic({
+  /// [apiLevel] null → the hook's `targetNdkApi` (the app's minSdk).
+  Future<InstallPaths> buildAndroidStatic({
     required String srcDir,
     required Directory ws,
     required String versionTag,
     required String? androidSdkRoot,
     required String? androidNdkRoot,
-    int apiLevel = 21,
+    int? apiLevel,
     List<String> extraDefs = const [],
   }) async {
-    final cc = (input.json['config'] as Map?)?['extensions']?['code_assets']?['c_compiler'];
+    final cc = input.config.code.cCompiler;
+    final ccPath = cc == null ? null : p.fromUri(cc.compiler);
+    final arPath = cc == null ? null : p.fromUri(cc.archiver);
+    final ldPath = cc == null ? null : p.fromUri(cc.linker);
 
-    final ccPath = (cc is Map) ? (cc['cc'] as String?) : null;
-    final arPath = (cc is Map) ? (cc['ar'] as String?) : null;
-    final ldPath = (cc is Map) ? (cc['ld'] as String?) : null;
-
+    final packageRootPath = p.fromUri(input.packageRoot);
     final android = resolveAndroidPaths(
       definesSdkRoot: androidSdkRoot,
       definesNdkRoot: androidNdkRoot,
-      androidProjectDir: Directory('${input.packageRoot.path}/android'),
+      androidProjectDir: Directory(p.join(packageRootPath, 'android')),
       ccPath: ccPath,
       arPath: arPath,
       ldPath: ldPath,
@@ -340,8 +668,10 @@ abstract class LibBuilder {
     final ndk = android.ndkRoot!;
 
     final abi = abiForAndroid(input.config.code.targetArchitecture);
-    final api = apiLevel;
-    final tag = '$abi-$versionTag';
+    final api = apiLevel ?? input.config.code.android.targetNdkApi;
+    // API level is part of the tag: a different ANDROID_PLATFORM must not
+    // reuse a CMake cache configured for another level.
+    final tag = '$abi-api$api-$versionTag';
     final build = Directory(p.join(ws.path, 'build', 'android-$tag'))..createSync(recursive: true);
     final install = Directory(p.join(ws.path, 'install', 'android-$tag'))..createSync(recursive: true);
 
@@ -356,6 +686,7 @@ abstract class LibBuilder {
       '-DANDROID_ABI=$abi',
       '-DANDROID_PLATFORM=android-$api',
       '-DANDROID_STL=c++_static',
+      '-DBUILD_SHARED_LIBS=OFF',
       '-DENABLE_SHARED=OFF',
       '-DENABLE_STATIC=ON',
       '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
@@ -365,7 +696,7 @@ abstract class LibBuilder {
     ]);
 
     await cmake(['--build', build.path, '--target', 'install', '-j']);
-    return {'include': p.join(install.path, 'include'), 'lib': p.join(install.path, 'lib')};
+    return _installPaths(install);
   }
 }
 
