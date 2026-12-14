@@ -2,6 +2,7 @@
   "dart.flutterSdkPath": ".fvm/versions/master",
   "files.associations": {
     "vector": "cpp",
-    "ios": "cpp"
+    "ios": "cpp",
+    "imagekit_bmp.h": "c"
   }
 }

@@ -349,26 +349,42 @@ abstract class LibBuilder {
         'imagekit_vcvars_${pid}_${DateTime.now().microsecondsSinceEpoch}.bat',
       ),
     );
+    const marker = '=====IMAGEKIT_VCVARS_ENV=====';
     try {
-      final quotedArgs = inv.args.map((a) => '"$a"').join(' ');
+      // vcvarsall copies %* into a `for /F ("...")` loop, so quoting a plain
+      // argument such as "x64" breaks its parsing. Quote only if needed.
+      final quotedArgs = inv.args
+          .map((a) => a.contains(' ') ? '"$a"' : a)
+          .join(' ');
       await batchFile.writeAsString(
         '@echo off\r\n'
-        'call "${inv.script}" $quotedArgs >nul 2>&1\r\n'
+        'call "${inv.script}" $quotedArgs\r\n'
         'if errorlevel 1 exit /b 1\r\n'
+        'echo $marker\r\n'
         'set\r\n',
       );
 
-      final result = await Process.run('cmd.exe', ['/c', batchFile.path]);
-      if (result.exitCode != 0) {
+      final baseEnv = _windowsShellEnvironment();
+      final result = await Process.run(
+        baseEnv['COMSPEC']!,
+        ['/d', '/c', batchFile.path],
+        environment: baseEnv,
+        includeParentEnvironment: false,
+      );
+      final stdout = result.stdout as String;
+      final markerAt = stdout.indexOf(marker);
+      if (result.exitCode != 0 || markerAt < 0) {
         logger.warning(
-          'Failed to run vcvars (exit ${result.exitCode}): ${result.stderr}',
+          'Failed to run vcvars (exit ${result.exitCode}).\n'
+          'stdout: ${stdout.trim()}\n'
+          'stderr: ${(result.stderr as String).trim()}',
         );
         return Platform.environment;
       }
 
       final env = <String, String>{};
       for (final line in const LineSplitter().convert(
-        result.stdout as String,
+        stdout.substring(markerAt + marker.length),
       )) {
         final idx = line.indexOf('=');
         if (idx <= 0) continue;
@@ -398,6 +414,66 @@ abstract class LibBuilder {
         logger.fine('Failed to delete ${batchFile.path}: $e');
       }
     }
+  }
+
+  /// Environment for running `vcvarsall.bat`.
+  ///
+  /// Hooks run in a semi-hermetic environment that passes only a few
+  /// variables through (PATH, SYSTEMROOT, WINDIR, PROGRAMDATA, TEMP, ...).
+  /// vcvarsall also needs COMSPEC, PATHEXT and the ProgramFiles variables, so
+  /// they are restored here with their standard values when missing.
+  Map<String, String> _windowsShellEnvironment() {
+    final env = <String, String>{};
+    final upper = <String>{};
+    void put(String key, String value) {
+      if (upper.add(key.toUpperCase())) env[key] = value;
+    }
+
+    Platform.environment.forEach(put);
+
+    final systemRoot =
+        env.entries
+            .where((e) => e.key.toUpperCase() == 'SYSTEMROOT')
+            .map((e) => e.value)
+            .firstOrNull ??
+        r'C:\Windows';
+    final drive = p.windows.rootPrefix(systemRoot).replaceAll(r'\', '');
+    final system32 = p.windows.join(systemRoot, 'System32');
+
+    put('COMSPEC', p.windows.join(system32, 'cmd.exe'));
+    put('PATHEXT', '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC');
+    put('ProgramFiles', '$drive\\Program Files');
+    put('ProgramFiles(x86)', '$drive\\Program Files (x86)');
+    put('ProgramW6432', '$drive\\Program Files');
+    put('CommonProgramFiles', '$drive\\Program Files\\Common Files');
+    put('CommonProgramFiles(x86)', '$drive\\Program Files (x86)\\Common Files');
+    put('PROCESSOR_ARCHITECTURE', _hostProcessorArchitecture());
+    // Skip VS telemetry: it is slow and irrelevant inside a build hook.
+    env['VSCMD_SKIP_SENDTELEMETRY'] = '1';
+
+    // vcvarsall calls reg.exe, where.exe and powershell from System32.
+    final pathKey = env.keys.firstWhere(
+      (k) => k.toUpperCase() == 'PATH',
+      orElse: () => 'PATH',
+    );
+    final path = env[pathKey] ?? '';
+    final dirs = path.split(';').map((d) => d.toLowerCase()).toSet();
+    final extra = [
+      system32,
+      systemRoot,
+      p.windows.join(system32, 'Wbem'),
+      p.windows.join(system32, 'WindowsPowerShell', 'v1.0'),
+    ].where((d) => !dirs.contains(d.toLowerCase()));
+    env[pathKey] = [path, ...extra].where((s) => s.isNotEmpty).join(';');
+    return env;
+  }
+
+  /// Host CPU as `PROCESSOR_ARCHITECTURE` spells it (vcvarsall reads it).
+  static String _hostProcessorArchitecture() {
+    final v = Platform.version.toLowerCase();
+    if (v.contains('arm64')) return 'ARM64';
+    if (v.contains('ia32')) return 'x86';
+    return 'AMD64';
   }
 
   /// Resolve [exe] against the `PATH` of [env] (Process.run on Windows only
@@ -645,7 +721,7 @@ abstract class LibBuilder {
     )..createSync(recursive: true);
 
     // Match the deployment target the hook links the glue library with.
-    final minMacOs = '${input.config.code.macOS.targetVersion}.0';
+    final minMacOs = _appleVersion(input.config.code.macOS.deploymentVersion);
 
     await cmake([
       '-S',
@@ -686,7 +762,7 @@ abstract class LibBuilder {
       sdkType,
       '--show-sdk-path',
     ]);
-    final minOs = '${iosCfg.targetVersion}.0';
+    final minOs = _appleVersion(iosCfg.deploymentVersion);
     final tag = '$sdkType-$arch-$versionTag';
 
     final build = Directory(p.join(ws.path, 'build', 'ios-$tag'))
@@ -965,3 +1041,7 @@ AndroidPaths resolveAndroidPaths({
 
   return AndroidPaths(sdkRoot: sdkRoot, ndkRoot: ndkRoot);
 }
+
+/// `major.minor[.patch]` for CMake's `CMAKE_OSX_DEPLOYMENT_TARGET`.
+String _appleVersion(AppleVersion v) =>
+    v.patch == 0 ? '${v.major}.${v.minor}' : '${v.major}.${v.minor}.${v.patch}';
