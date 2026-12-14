@@ -39,6 +39,7 @@ void main(List<String> args) {
     'imagekit bmp': BmpCodec(),
     'imagekit tiff deflate': TiffCodec(),
     'imagekit avif q90': AvifCodec(),
+    'imagekit jxl q90': JxlCodec(),
   };
   for (final MapEntry(key: name, value: codec) in codecs.entries) {
     late Uint8List encoded;

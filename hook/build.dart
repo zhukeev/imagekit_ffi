@@ -9,6 +9,7 @@ import '../helpers/builders/glue_build.dart';
 import '../helpers/builders/gif_build.dart';
 import '../helpers/builders/tiff_build.dart';
 import '../helpers/builders/avif_build.dart';
+import '../helpers/builders/jxl_build.dart';
 
 Future<void> main(List<String> args) => build(args, (input, output) async {
   hierarchicalLoggingEnabled = true;
@@ -61,7 +62,14 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
     log.info('avif glue built');
   }
 
-  // 7) codecs that are only our own C code
+  // 7) libjxl (+ highway, brotli, lcms2)
+  final jxl = JxlBuild(input, output);
+  if (jxl.defines.isEnabledForOs(os)) {
+    await jxl.runBuild();
+    log.info('jxl glue built');
+  }
+
+  // 8) codecs that are only our own C code
   for (final glue in [
     GlueBuild(
       input,

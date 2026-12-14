@@ -4,14 +4,17 @@ import 'dart:typed_data';
 import 'package:imagekit_ffi/imagekit_ffi.dart';
 import 'package:test/test.dart';
 
-/// Checks shared by animated codecs. [fixture] is a 3-frame, 37×23,
-/// loop-2 animation with durations 100/200/300 ms, and [reference] its
-/// frames as decoded by Pillow (concatenated RGBA).
+/// Checks shared by animated codecs. [fixture] is a 3-frame, 37×23
+/// animation with durations 100/200/300 ms that plays [loopCount] times
+/// (2 unless the tool that made it cannot store a loop count), and
+/// [reference] its frames as decoded by an independent decoder
+/// (concatenated RGBA).
 void animationConformance(
   String name,
   AnimatedCodec Function() create, {
   required String fixture,
   required String reference,
+  int loopCount = 2,
   bool exact = true,
   int maxColorError = 0,
   Uint8List Function(AnimatedCodec codec, ImageAnimation animation)? encode,
@@ -20,13 +23,13 @@ void animationConformance(
     final codec = create();
     const w = 37, h = 23, frameBytes = w * h * 4;
 
-    test('decodes frames, durations and loop count like Pillow', () {
+    test('decodes frames, durations and loop count like the reference', () {
       final anim = codec.decodeAnimation(
         File('test/fixtures/$fixture').readAsBytesSync(),
       );
       final ref = File('test/fixtures/$reference').readAsBytesSync();
       expect((anim.width, anim.height), (w, h));
-      expect(anim.loopCount, 2);
+      expect(anim.loopCount, loopCount);
       expect(anim.frames.map((f) => f.duration.inMilliseconds), [
         100,
         200,
