@@ -645,7 +645,7 @@ abstract class LibBuilder {
     )..createSync(recursive: true);
 
     // Match the deployment target the hook links the glue library with.
-    final minMacOs = '${input.config.code.macOS.targetVersion}.0';
+    final minMacOs = _appleVersion(input.config.code.macOS.deploymentVersion);
 
     await cmake([
       '-S',
@@ -686,7 +686,7 @@ abstract class LibBuilder {
       sdkType,
       '--show-sdk-path',
     ]);
-    final minOs = '${iosCfg.targetVersion}.0';
+    final minOs = _appleVersion(iosCfg.deploymentVersion);
     final tag = '$sdkType-$arch-$versionTag';
 
     final build = Directory(p.join(ws.path, 'build', 'ios-$tag'))
@@ -965,3 +965,7 @@ AndroidPaths resolveAndroidPaths({
 
   return AndroidPaths(sdkRoot: sdkRoot, ndkRoot: ndkRoot);
 }
+
+/// `major.minor[.patch]` for CMake's `CMAKE_OSX_DEPLOYMENT_TARGET`.
+String _appleVersion(AppleVersion v) =>
+    v.patch == 0 ? '${v.major}.${v.minor}' : '${v.major}.${v.minor}.${v.patch}';
