@@ -72,6 +72,13 @@ final png = PngKit();
 final pngRgba = png.decode(pngBytes, pixelFormat: PixelFormat.rgba);
 final pngOut = png.encode(pngRgba, width, height, pixelFormat: PixelFormat.rgba);
 
+// PNG is lossless, so `quality` is ignored. Trade speed for size instead:
+final fastPng = png.encode(
+  pngRgba, width, height,
+  compressionLevel: 1, // zlib 0..9, default 6
+  filters: PngFilters.sub, // default PngFilters.adaptive
+);
+
 // WebP header + encode:
 final webp = WebpKit();
 final wHeader = webp.getHeader(webpBytes);
@@ -307,7 +314,9 @@ hooks:
 
 ## Performance Tips
 
-- Reuse pixel buffers across frames to reduce GC pressure.
+- Decode and encode results are returned without copying: they wrap native memory that is freed when the list is garbage collected.
+- For PNG, `compressionLevel: 1`–`3` encodes several times faster than the default 6 for files about 10–20 % larger. Avoid 9 unless size matters most: it is many times slower for a few percent.
+- Measure on your own images with `dart run benchmark/codec_benchmark.dart path/to/image.png`.
 - Prefer JPEG YUV420 planar APIs for camera pipelines.
 - Tune JPEG `flags` (`fastDct`/`accurateDct`) to match your quality/speed needs.
 - For WebP, `use_sharp_yuv` is enabled in the plugin for better chroma quality.

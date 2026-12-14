@@ -239,3 +239,10 @@ external int _tjx_transform_simple(
   isLeaf: true,
 )
 external void _tjx_free(ffi.Pointer<ffi.Uint8> p);
+
+/// [_tjx_free] as a finalizer for buffers handed to Dart without copying.
+final ffi.Pointer<ffi.NativeFinalizerFunction> _tjxFreeFinalizer =
+    ffi.Native.addressOf<
+          ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Uint8>)>
+        >(_tjx_free)
+        .cast();

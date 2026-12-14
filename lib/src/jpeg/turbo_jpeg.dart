@@ -39,6 +39,15 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
   @override
   Header getHeader(Uint8List jpegBytes) {
     final jpg = copyToNative(jpegBytes);
+    try {
+      return _header(jpg, jpegBytes.length);
+    } finally {
+      freeAll([jpg]);
+    }
+  }
+
+  /// Header of a JPEG already in native memory (no extra copy).
+  Header _header(ffi.Pointer<ffi.Uint8> jpg, int len) {
     final w = cstr.calloc<ffi.Int32>();
     final h = cstr.calloc<ffi.Int32>();
     final ss = cstr.calloc<ffi.Int32>();
@@ -47,14 +56,14 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     final dec = _tjx_init_decompress(err, errCap);
     if (dec == ffi.nullptr) {
       final msg = readCString(err);
-      freeAll([jpg, w, h, ss, cs, err]);
+      freeAll([w, h, ss, cs, err]);
       throw TurboJpegException(-100, 'tjx_init_decompress failed: $msg');
     }
     try {
       final rc = _tjx_decompress_header3(
         dec,
         jpg,
-        jpegBytes.length,
+        len,
         w,
         h,
         ss,
@@ -73,7 +82,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       );
     } finally {
       _tjx_destroy(dec);
-      freeAll([jpg, w, h, ss, cs, err]);
+      freeAll([w, h, ss, cs, err]);
     }
   }
 
@@ -84,14 +93,19 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
   @override
   Uint8List decode(
     Uint8List jpegBytes, {
-    PixelFormat pixelFormat = PixelFormat.rgb,
+    PixelFormat pixelFormat = PixelFormat.rgba,
     int flags = Flags.fastDct,
   }) {
-    final header = getHeader(jpegBytes);
-    final outLen = header.width * header.height * pixelFormat.bytesPerPixel;
-
     final jpg = copyToNative(jpegBytes);
-    final out = cstr.calloc<ffi.Uint8>(outLen);
+    final Header header;
+    try {
+      header = _header(jpg, jpegBytes.length);
+    } catch (_) {
+      freeAll([jpg]);
+      rethrow;
+    }
+    final outLen = header.width * header.height * pixelFormat.bytesPerPixel;
+    var out = allocOut(outLen);
     final err = allocBuf();
 
     final dec = _tjx_init_decompress(err, errCap);
@@ -118,7 +132,9 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       if (rc != 0) {
         throw TurboJpegException(rc, readCString(err));
       }
-      return Uint8List.fromList(out.asTypedList(outLen));
+      final result = adoptMalloced(out, outLen);
+      out = ffi.nullptr; // now owned by `result`
+      return result;
     } finally {
       _tjx_destroy(dec);
       freeAll([jpg, out, err]);
@@ -136,7 +152,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     Uint8List pixels,
     int width,
     int height, {
-    PixelFormat pixelFormat = PixelFormat.rgb,
+    PixelFormat pixelFormat = PixelFormat.rgba,
     Subsampling subsampling = Subsampling.y420,
     int quality = 90,
     int flags = Flags.fastDct,
@@ -190,10 +206,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       if (nativeBuf == ffi.nullptr) {
         throw TurboJpegException(-999, 'Native encoder returned null buffer');
       }
-      final bytes = nativeBuf.cast<ffi.Uint8>().asTypedList(outLen.value);
-      final copy = Uint8List.fromList(bytes);
-      _tjx_free(nativeBuf);
-      return copy;
+      return adoptNative(nativeBuf, outLen.value, _tjxFreeFinalizer);
     } finally {
       _tjx_destroy(enc);
       freeAll([inPtr, outPtr, outLen, err]);
@@ -248,10 +261,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
         throw TurboJpegException(-999, 'Transform returned null buffer');
       }
 
-      final bytes = nativeBuf.asTypedList(outLen.value);
-      final copy = Uint8List.fromList(bytes);
-      _tjx_free(nativeBuf);
-      return copy;
+      return adoptNative(nativeBuf, outLen.value, _tjxFreeFinalizer);
     } finally {
       freeAll([inPtr, outPtr, outLen, err]);
     }
@@ -365,9 +375,9 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     final (ySize, uSize, vSize) = yuv420PlaneSizes(h.width, h.height);
 
     final jpg = copyToNative(jpegBytes);
-    final y = cstr.calloc<ffi.Uint8>(ySize);
-    final u = cstr.calloc<ffi.Uint8>(uSize);
-    final v = cstr.calloc<ffi.Uint8>(vSize);
+    var y = allocOut(ySize);
+    var u = allocOut(uSize);
+    var v = allocOut(vSize);
     final err = allocBuf();
 
     final dec = _tjx_init_decompress(err, errCap);
@@ -396,11 +406,13 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       );
       if (rc != 0) throw TurboJpegException(rc, readCString(err));
 
-      return (
-        y: Uint8List.fromList(y.asTypedList(ySize)),
-        u: Uint8List.fromList(u.asTypedList(uSize)),
-        v: Uint8List.fromList(v.asTypedList(vSize)),
+      final planes = (
+        y: adoptMalloced(y, ySize),
+        u: adoptMalloced(u, uSize),
+        v: adoptMalloced(v, vSize),
       );
+      y = u = v = ffi.nullptr; // now owned by `planes`
+      return planes;
     } finally {
       _tjx_destroy(dec);
       freeAll([jpg, y, u, v, err]);
@@ -563,10 +575,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
           'Native compressor returned null buffer',
         );
       }
-      final bytes = nativeBuf.cast<ffi.Uint8>().asTypedList(outLen.value);
-      final copy = Uint8List.fromList(bytes);
-      _tjx_free(nativeBuf);
-      return copy;
+      return adoptNative(nativeBuf, outLen.value, _tjxFreeFinalizer);
     } finally {
       _tjx_destroy(enc);
       freeAll([outPtr, outLen, err]);

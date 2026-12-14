@@ -52,8 +52,82 @@ void main() {
         final decoded = codec.decode(encoded, pixelFormat: PixelFormat.rgba);
         expect(decoded.length, w * h * 4);
       });
+
+      test('defaults are RGBA on both decode and encode', () {
+        // Through the shared interface, decode → encode must round-trip
+        // without naming a pixel format.
+        final decoded = codec.decode(codec.encode(rgba, w, h));
+        expect(decoded.length, w * h * 4);
+        expect(codec.getHeader(codec.encode(decoded, w, h)).width, w);
+      });
     });
   }
+
+  test('jpeg → YUV420 planes → jpeg', () {
+    final tj = TurboJpeg();
+    final jpeg = tj.encode(rgba, w, h, subsampling: Subsampling.y420);
+    final planes = tj.decodeToYuv420(jpeg);
+    final (ySize, uSize, vSize) = tj.yuv420PlaneSizes(w, h);
+    expect(planes.y.length, ySize);
+    expect(planes.u.length, uSize);
+    expect(planes.v.length, vSize);
+    final again = tj.compressFromYuv420Planes(
+      planes.y,
+      planes.u,
+      planes.v,
+      w,
+      h,
+    );
+    expect(tj.getHeader(again).width, w);
+  });
+
+  test('outputs owned by finalizers survive many calls', () {
+    // Decode/encode outputs are native buffers freed on GC. Churn enough of
+    // them that collections happen mid-loop, and keep using older results.
+    final png = PngKit();
+    final kept = <Uint8List>[];
+    for (var i = 0; i < 300; i++) {
+      final encoded = png.encode(rgba, w, h, compressionLevel: 1);
+      final decoded = png.decode(encoded);
+      if (i % 50 == 0) kept.add(decoded);
+    }
+    for (final d in kept) {
+      expect(d, rgba);
+    }
+  });
+
+  group('png options', () {
+    final png = PngKit();
+
+    test('every level and filter mask stays lossless', () {
+      for (final level in [0, 1, 6, 9]) {
+        for (final filters in [
+          PngFilters.none,
+          PngFilters.sub,
+          PngFilters.paeth,
+          PngFilters.adaptive,
+        ]) {
+          final encoded = png.encode(
+            rgba,
+            w,
+            h,
+            compressionLevel: level,
+            filters: filters,
+          );
+          expect(png.decode(encoded), rgba, reason: 'L$level f$filters');
+        }
+      }
+    });
+
+    test('rejects out-of-range options', () {
+      expect(
+        () => png.encode(rgba, w, h, compressionLevel: 10),
+        throwsRangeError,
+      );
+      expect(() => png.encode(rgba, w, h, filters: 0), throwsArgumentError);
+      expect(() => png.encode(rgba, w, h, filters: 0x1F), throwsArgumentError);
+    });
+  });
 
   test('png round-trip is lossless', () {
     final png = PngKit();

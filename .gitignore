@@ -8,3 +8,6 @@ pubspec.lock
 
 # FVM Version Cache
 .fvm/
+
+# Files written by example/main.dart
+example/roundtrip.*

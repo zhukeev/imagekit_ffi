@@ -44,10 +44,19 @@ final class WebpKit extends ImageCodec with FfiHelpers {
   @override
   Header getHeader(Uint8List bytes) {
     final p = copyToNative(bytes);
+    try {
+      return _header(p, bytes.length);
+    } finally {
+      freeAll([p]);
+    }
+  }
+
+  /// Header of a WebP already in native memory (no extra copy).
+  Header _header(ffi.Pointer<ffi.Uint8> p, int len) {
     final w = cstr.calloc<ffi.Int32>(), h = cstr.calloc<ffi.Int32>();
     final err = allocBuf();
     try {
-      final rc = _ik_webp_get_info(p, bytes.length, w, h, err, errCap);
+      final rc = _ik_webp_get_info(p, len, w, h, err, errCap);
       if (rc != 0) throw ImageKitException(rc, readCString(err));
       // subsampling/colorspace are not exposed by WebP header API;
       // we keep placeholders for API parity.
@@ -58,7 +67,7 @@ final class WebpKit extends ImageCodec with FfiHelpers {
         colorspace: 0,
       );
     } finally {
-      freeAll([p, w, h, err]);
+      freeAll([w, h, err]);
     }
   }
 
@@ -68,11 +77,16 @@ final class WebpKit extends ImageCodec with FfiHelpers {
     PixelFormat pixelFormat = PixelFormat.rgba,
     int flags = 0,
   }) {
-    final hdr = getHeader(bytes);
-    final outLen = hdr.width * hdr.height * pixelFormat.bytesPerPixel;
-
     final inp = copyToNative(bytes);
-    final out = cstr.calloc<ffi.Uint8>(outLen);
+    final Header hdr;
+    try {
+      hdr = _header(inp, bytes.length);
+    } catch (_) {
+      freeAll([inp]);
+      rethrow;
+    }
+    final outLen = hdr.width * hdr.height * pixelFormat.bytesPerPixel;
+    var out = allocOut(outLen);
     final err = allocBuf();
 
     try {
@@ -88,7 +102,9 @@ final class WebpKit extends ImageCodec with FfiHelpers {
         errCap,
       );
       if (rc != 0) throw ImageKitException(rc, readCString(err));
-      return Uint8List.fromList(out.asTypedList(outLen));
+      final result = adoptMalloced(out, outLen);
+      out = ffi.nullptr; // now owned by `result`
+      return result;
     } finally {
       freeAll([inp, out, err]);
     }
@@ -148,10 +164,7 @@ final class WebpKit extends ImageCodec with FfiHelpers {
       if (nativeBuf == ffi.nullptr) {
         throw ImageKitException(-999, 'Native encoder returned null buffer');
       }
-      final bytes = nativeBuf.asTypedList(outLen.value);
-      final copy = Uint8List.fromList(bytes);
-      _ik_webp_free(nativeBuf);
-      return copy;
+      return adoptNative(nativeBuf, outLen.value, _ikWebpFreeFinalizer);
     } finally {
       freeAll([inPtr, outPtr, outLen, err]);
     }
@@ -195,9 +208,7 @@ final class WebpKit extends ImageCodec with FfiHelpers {
       if (nativeBuf == ffi.nullptr) {
         throw ImageKitException(-999, 'Transform returned null buffer');
       }
-      final out = Uint8List.fromList(nativeBuf.asTypedList(outLen.value));
-      _ik_webp_free(nativeBuf);
-      return out;
+      return adoptNative(nativeBuf, outLen.value, _ikWebpFreeFinalizer);
     } finally {
       freeAll([inPtr, outPtr, outLen, err]);
     }

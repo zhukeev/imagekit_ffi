@@ -1,22 +1,31 @@
 // Encode/decode throughput for each codec, with package:image (pure Dart) as
 // a reference.
 //
-//   dart run benchmark/codec_benchmark.dart [width] [height]
+//   dart run benchmark/codec_benchmark.dart [image.png|image.jpg]
 //
-// Throughput is megapixels per second of the uncompressed image. Run it on an
+// Defaults to example/image.png (a real photo: synthetic gradients and noise
+// favour different PNG filters than real images do). Throughput is megapixels per second of the uncompressed image. Run it on an
 // idle machine and compare numbers from the same machine only.
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 import 'package:imagekit_ffi/imagekit_ffi.dart';
 
 void main(List<String> args) {
-  final width = args.isNotEmpty ? int.parse(args[0]) : 1920;
-  final height = args.length > 1 ? int.parse(args[1]) : 1080;
-  final rgba = _photoLikeRgba(width, height);
+  final path = args.isNotEmpty ? args[0] : 'example/image.png';
+  final source = File(path).readAsBytesSync();
+  final reader = path.toLowerCase().endsWith('.png')
+      ? PngKit() as ImageCodec
+      : TurboJpeg();
+  final header = reader.getHeader(source);
+  final width = header.width, height = header.height;
+  final rgba = reader.decode(source);
   final megapixels = width * height / 1e6;
 
-  print('Image: ${width}x$height RGBA (${megapixels.toStringAsFixed(2)} MP)\n');
+  print(
+    'Image: $path, ${width}x$height RGBA (${megapixels.toStringAsFixed(2)} MP)\n',
+  );
   print(
     '${'codec'.padRight(22)}${'encode MP/s'.padLeft(12)}'
     '${'decode MP/s'.padLeft(13)}${'size KB'.padLeft(10)}',
@@ -80,26 +89,4 @@ void _row(String name, double mp, double enc, double dec, int bytes) {
     '${(mp / dec).toStringAsFixed(1).padLeft(13)}'
     '${(bytes / 1024).toStringAsFixed(0).padLeft(10)}',
   );
-}
-
-/// Smooth gradients plus deterministic noise, so codecs see something closer
-/// to a photo than a flat gradient (which compresses unrealistically well).
-Uint8List _photoLikeRgba(int w, int h) {
-  final px = Uint8List(w * h * 4);
-  var seed = 0x2545F491;
-  for (var y = 0; y < h; y++) {
-    for (var x = 0; x < w; x++) {
-      seed ^= seed << 13;
-      seed ^= seed >> 17;
-      seed ^= seed << 5;
-      seed &= 0xFFFFFFFF;
-      final noise = (seed & 0x1F) - 16;
-      final i = (y * w + x) * 4;
-      px[i] = (x * 255 ~/ w + noise).clamp(0, 255);
-      px[i + 1] = (y * 255 ~/ h + noise).clamp(0, 255);
-      px[i + 2] = ((x + y) * 255 ~/ (w + h) - noise).clamp(0, 255);
-      px[i + 3] = 255;
-    }
-  }
-  return px;
 }

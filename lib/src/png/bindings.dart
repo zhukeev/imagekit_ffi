@@ -126,3 +126,10 @@ external int _ik_png_encode_from_pixels_ex(
   isLeaf: true,
 )
 external void _ik_png_free(ffi.Pointer<ffi.Uint8> p);
+
+/// [_ik_png_free] as a finalizer for buffers handed to Dart without copying.
+final ffi.Pointer<ffi.NativeFinalizerFunction> _ikPngFreeFinalizer =
+    ffi.Native.addressOf<
+          ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Uint8>)>
+        >(_ik_png_free)
+        .cast();

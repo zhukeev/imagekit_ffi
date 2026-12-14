@@ -11,7 +11,7 @@
 //
 // Notes specific to PNG:
 //   - `subsampling` is ignored (PNG is lossless RGB(A)/Gray). We keep the param for API parity.
-//   - `quality` maps to zlib compression level 0..9 (0=store/fast, 9=smallest/slow).
+//   - `quality` is ignored (PNG is lossless). Use `compressionLevel` and `filters`.
 //   - `flags` are currently a no-op for PNG but kept for symmetry with JPEG.
 //   - All C `char*` error buffers are passed/owned by Dart; we read them as UTF-8.
 //   - Returned PNG buffers are copied into Dart and freed via `ik_png_free()`.
@@ -44,6 +44,20 @@ part 'bindings.dart';
 /// - Decode PNG bytes to a tightly-packed pixel buffer via [decode].
 /// - Encode a pixel buffer to PNG bytes via [encode].
 /// - Apply simple pixel-domain transforms (rotate/flip/crop) via [transform].
+/// Row filters for [PngKit.encode]. Same bit values as libpng's
+/// `PNG_FILTER_*`; combine with `|` to let libpng pick per row.
+abstract final class PngFilters {
+  static const int none = 0x08;
+  static const int sub = 0x10;
+  static const int up = 0x20;
+  static const int avg = 0x40;
+  static const int paeth = 0x80;
+
+  /// All filters, chosen adaptively per row (libpng's `PNG_ALL_FILTERS`).
+  /// Smallest output; the usual choice.
+  static const int adaptive = none | sub | up | avg | paeth;
+}
+
 final class PngKit extends ImageCodec with FfiHelpers {
   /// Size (bytes) of temporary native error buffers (includes trailing NUL).
   /// Increase if you see truncated messages.
@@ -72,10 +86,19 @@ final class PngKit extends ImageCodec with FfiHelpers {
   @override
   Header getHeader(Uint8List pngBytes) {
     final png = copyToNative(pngBytes);
+    try {
+      return _header(png, pngBytes.length);
+    } finally {
+      freeAll([png]);
+    }
+  }
+
+  /// Header of a PNG already in native memory (no extra copy).
+  Header _header(ffi.Pointer<ffi.Uint8> png, int len) {
     final w = cstr.calloc<ffi.Int32>(), h = cstr.calloc<ffi.Int32>();
     final err = allocBuf();
     try {
-      final rc = _ik_png_get_info(png, pngBytes.length, w, h, err, errCap);
+      final rc = _ik_png_get_info(png, len, w, h, err, errCap);
       if (rc != 0) throw PngException(rc, readCString(err));
       return Header(
         width: w.value,
@@ -84,7 +107,7 @@ final class PngKit extends ImageCodec with FfiHelpers {
         colorspace: 0,
       );
     } finally {
-      freeAll([png, w, h, err]);
+      freeAll([w, h, err]);
     }
   }
 
@@ -98,11 +121,16 @@ final class PngKit extends ImageCodec with FfiHelpers {
     PixelFormat pixelFormat = PixelFormat.rgba,
     int flags = Flags.none, // kept for symmetry, ignored
   }) {
-    final header = getHeader(pngBytes);
-    final outLen = header.width * header.height * pixelFormat.bytesPerPixel;
-
     final png = copyToNative(pngBytes);
-    final out = cstr.calloc<ffi.Uint8>(outLen);
+    final Header header;
+    try {
+      header = _header(png, pngBytes.length);
+    } catch (_) {
+      freeAll([png]);
+      rethrow;
+    }
+    final outLen = header.width * header.height * pixelFormat.bytesPerPixel;
+    var out = allocOut(outLen);
     final err = allocBuf();
 
     try {
@@ -118,7 +146,9 @@ final class PngKit extends ImageCodec with FfiHelpers {
         errCap,
       );
       if (rc != 0) throw PngException(rc, readCString(err));
-      return Uint8List.fromList(out.asTypedList(outLen));
+      final result = adoptMalloced(out, outLen);
+      out = ffi.nullptr; // now owned by `result`
+      return result;
     } finally {
       freeAll([png, out, err]);
     }
@@ -129,8 +159,11 @@ final class PngKit extends ImageCodec with FfiHelpers {
   /// Parameters:
   /// - [pixelFormat]: one of the supported formats (e.g. RGBA, RGB).
   /// - [subsampling]: ignored (PNG does not subsample chroma).
-  /// - [quality] (1..100): mapped to zlib compression level 0..9
-  ///   (0=fastest/larger, 9=slowest/smaller).
+  /// - [quality]: ignored (PNG is lossless).
+  /// - [compressionLevel]: zlib level 0..9. 6 (default) is zlib's usual
+  ///   balance; 1–3 encode several times faster for files about 10–20 %
+  ///   larger; 9 is very slow for a few percent smaller output.
+  /// - [filters]: a [PngFilters] mask; defaults to [PngFilters.adaptive].
   /// - [pitchBytes]: row stride in bytes; defaults to `width * bpp`.
   /// - [flags]: reserved for future use.
   ///
@@ -143,23 +176,18 @@ final class PngKit extends ImageCodec with FfiHelpers {
     PixelFormat pixelFormat = PixelFormat.rgba,
     // keep parity with JPEG, even if PNG ignores some:
     Subsampling subsampling = Subsampling.s444, // NO-OP for PNG
-    int quality = 90, // maps to zlib level (0..9)
+    int quality = 90, // NO-OP for PNG (lossless)
     int flags = Flags.none,
     int? pitchBytes,
+    int compressionLevel = 6,
+    int filters = PngFilters.adaptive,
   }) {
-    // Map JPEG-like quality (1..100) to zlib compression level (0..9).
-    // Intuition: higher quality => spend more effort => smaller file => higher level.
-    int compressionLevel;
-    if (quality <= 0) {
-      compressionLevel = 0;
-    } else if (quality >= 100) {
-      compressionLevel = 9;
-    } else {
-      compressionLevel = ((quality * 9) / 100).round();
+    if (compressionLevel < 0 || compressionLevel > 9) {
+      throw RangeError.range(compressionLevel, 0, 9, 'compressionLevel');
     }
-
-    // Reasonable defaults; can be exposed later if needed.
-    const int pngAllFilters = 0x1F; // PNG_ALL_FILTERS
+    if (filters & ~PngFilters.adaptive != 0 || filters == 0) {
+      throw ArgumentError.value(filters, 'filters', 'Use PngFilters bits');
+    }
     const int interlaceNone = 0; // non-interlaced
 
     final pitch = pitchBytes ?? width * pixelFormat.bytesPerPixel;
@@ -184,7 +212,7 @@ final class PngKit extends ImageCodec with FfiHelpers {
         height,
         pixelFormat.value,
         compressionLevel,
-        pngAllFilters,
+        filters,
         interlaceNone,
         outPtr,
         outLen,
@@ -197,9 +225,7 @@ final class PngKit extends ImageCodec with FfiHelpers {
       if (nativeBuf == ffi.nullptr) {
         throw PngException(-999, 'Native encoder returned null buffer');
       }
-      final copy = Uint8List.fromList(nativeBuf.asTypedList(outLen.value));
-      _ik_png_free(nativeBuf);
-      return copy;
+      return adoptNative(nativeBuf, outLen.value, _ikPngFreeFinalizer);
     } finally {
       freeAll([inPtr, outPtr, outLen, err]);
     }
@@ -248,10 +274,7 @@ final class PngKit extends ImageCodec with FfiHelpers {
       if (nativeBuf == ffi.nullptr) {
         throw PngException(-999, 'Transform returned null buffer');
       }
-      final bytes = nativeBuf.asTypedList(outLen.value);
-      final copy = Uint8List.fromList(bytes);
-      _ik_png_free(nativeBuf);
-      return copy;
+      return adoptNative(nativeBuf, outLen.value, _ikPngFreeFinalizer);
     } finally {
       freeAll([inPtr, outPtr, outLen, err]);
     }
