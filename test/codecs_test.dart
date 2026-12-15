@@ -64,6 +64,16 @@ void main() {
     });
   }
 
+  test('jpeg: getHeader reports every subsampling, and each decodes', () {
+    // 4:4:1 included: TurboJPEG has reported it since 3.0.
+    final tj = TurboJpeg();
+    for (final ss in Subsampling.values) {
+      final jpeg = tj.encode(rgba, w, h, subsampling: ss);
+      expect(tj.getHeader(jpeg).subsampling, ss);
+      expect(tj.decode(jpeg).length, w * h * 4, reason: ss.name);
+    }
+  });
+
   test('jpeg → YUV420 planes → jpeg', () {
     final tj = TurboJpeg();
     final jpeg = tj.encode(rgba, w, h, subsampling: Subsampling.y420);

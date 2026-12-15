@@ -205,7 +205,7 @@ IK_EXPORT int32_t ik_webp_decode_to_pixels(const uint8_t *data, int32_t len,
 static int choose_lossless_for_subsampling(int subsampling)
 {
   // Dart Subsampling enum values:
-  //   s444=0, s422=1, y420=2, gray=3, s440=4, s411=5
+  //   s444=0, s422=1, y420=2, gray=3, s440=4, s411=5, s441=6
   // Only s444 (value 0) should trigger lossless mode
   const int S444 = 0;
   return (subsampling == S444) ? 1 : 0;

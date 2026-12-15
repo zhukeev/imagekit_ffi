@@ -52,7 +52,15 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     return Header(
       width: raw.width,
       height: raw.height,
-      subsampling: Subsampling.values[raw.subsamp],
+      // By value, not by index: a TJSAMP this enum does not know must be an
+      // error the caller can catch.
+      subsampling: Subsampling.values.firstWhere(
+        (s) => s.value == raw.subsamp,
+        orElse: () => throw TurboJpegException(
+          -7,
+          'Unsupported chroma subsampling (TJSAMP ${raw.subsamp})',
+        ),
+      ),
       colorspace: raw.colorspace,
     );
   }

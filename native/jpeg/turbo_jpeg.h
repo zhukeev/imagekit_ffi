@@ -38,7 +38,8 @@ extern "C"
     TJX_SAMP_420 = 2,
     TJX_SAMP_GRAY = 3,
     TJX_SAMP_440 = 4,
-    TJX_SAMP_411 = 5
+    TJX_SAMP_411 = 5,
+    TJX_SAMP_441 = 6
   };
 
   /* ===== Common flags (bitmask; mirrors TurboJPEG TJFLAG_*) ===== */

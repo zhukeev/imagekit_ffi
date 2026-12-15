@@ -25,14 +25,29 @@ enum PixelFormat {
   final int bytesPerPixel;
 }
 
-/// Subsampling modes
+/// Chroma subsampling. The values are TurboJPEG's `TJSAMP_*`.
 enum Subsampling {
+  /// 4:4:4: chroma at full resolution.
   s444(0),
+
+  /// 4:2:2: chroma halved horizontally.
   s422(1),
+
+  /// 4:2:0: chroma halved in both directions.
   y420(2),
+
+  /// Grayscale: no chroma.
   gray(3),
+
+  /// 4:4:0: chroma halved vertically.
   s440(4),
-  s411(5);
+
+  /// 4:1:1: chroma quartered horizontally.
+  s411(5),
+
+  /// 4:4:1: chroma quartered vertically. Only JPEG has it; the other codecs
+  /// treat it like the values they do not support.
+  s441(6);
 
   const Subsampling(this.value);
   final int value;
