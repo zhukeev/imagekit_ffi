@@ -64,7 +64,7 @@ final class PngKit extends ImageCodec with FfiHelpers {
   @override
   int get errCap => 256;
 
-  /// Returns the human-readable libpng version (e.g. `"1.6.43"`), or `"unknown"` if the call fails.
+  /// Returns the human-readable libpng version (e.g. `"1.6.59"`), or `"unknown"` if the call fails.
   @override
   String versionString() {
     final buf = allocBuf();

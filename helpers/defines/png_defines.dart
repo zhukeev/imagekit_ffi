@@ -2,11 +2,12 @@ import 'package:hooks/hooks.dart';
 
 import 'defines.dart';
 
-const _kDefaultPngVersion = '1.6.43';
+const _kDefaultPngVersion = '1.6.59';
 
-/// SHA-256 of libpng-1.6.43.tar.gz (upstream release artifact).
+/// SHA-256 of libpng-1.6.59.tar.gz, as published on
+/// https://www.libpng.org/pub/png/libpng.html.
 const _kPinnedPngSha256 =
-    'e804e465d4b109b5ad285a8fb71f0dd3f74f0068f91ce3cdfde618180c174925';
+    '86a3e4b501f7f50e392c4e456ea158893e9a595b1c63eb88c7bb9f6cf8772dad';
 
 String _pngUrl(String v) =>
     'https://download.sourceforge.net/libpng/libpng-$v.tar.gz';

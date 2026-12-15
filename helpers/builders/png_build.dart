@@ -56,7 +56,11 @@ final class PngBuild extends LibBuilder {
       extraDefs: [
         '-DPNG_SHARED=OFF',
         '-DPNG_STATIC=ON',
+        // Only the static library is used. Left on, the framework is a
+        // second full build of libpng on Apple platforms.
+        '-DPNG_FRAMEWORK=OFF',
         '-DPNG_TESTS=OFF',
+        '-DPNG_TOOLS=OFF',
         // Point to our built (static) zlib
         '-DZLIB_ROOT=${zlib.root}',
         '-DZLIB_INCLUDE_DIR=${zlib.include}',

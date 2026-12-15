@@ -15,7 +15,7 @@ extern "C"
 
   /* ========= Public C API mirroring the JPEG glue naming ========= */
 
-  /* Human-readable libpng version string (e.g., "1.6.43"). */
+  /* Human-readable libpng version string (e.g., "1.6.59"). */
   IKPNG_EXPORT int32_t ik_png_version_str(char *out, int32_t out_len);
 
   /* Parse width/height; err is optional. */

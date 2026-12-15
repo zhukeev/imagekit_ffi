@@ -256,7 +256,7 @@ Each library (`turbo_jpeg`, `libpng`, `webp`) accepts a `source` map:
           enabled: true
           source:
             vendored:
-              path: third_party/libpng-1.6.43
+              path: third_party/libpng-1.6.59
   ```
 
 - **System (use headers/libs preinstalled on the build machine)**
