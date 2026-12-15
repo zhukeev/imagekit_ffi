@@ -5,6 +5,8 @@
 #include <string.h>
 #include <turbojpeg.h>
 
+#include "../common/ik_pixel.h"
+
 /* ---------- helpers ---------- */
 static void set_err(char *err, int32_t err_len, const char *msg)
 {
@@ -140,6 +142,9 @@ int32_t tjx_decompress_header3(
     set_err(err, err_len, last_err((tjhandle)dec));
     return -2;
   }
+  /* Callers size their buffers from this, so an absurd header stops here. */
+  if (ik_check_dims(w, h, err, err_len))
+    return -6;
   *out_w = w;
   *out_h = h;
   *out_subsamp = subsamp;
@@ -193,6 +198,8 @@ int32_t tjx_decompress_to_rgb(
     set_err(err, err_len, "invalid arguments");
     return -1;
   }
+  if (ik_check_dims(out_w, out_h, err, err_len))
+    return -6;
   int rc = tjDecompress2(
       (tjhandle)dec,
       jpg, (unsigned long)len,
@@ -274,6 +281,8 @@ int32_t tjx_compress_from_rgb(
     set_err(err, err_len, "invalid arguments");
     return -1;
   }
+  if (ik_check_dims(w, h, err, err_len))
+    return -6;
   if (quality < 1)
     quality = 1;
   if (quality > 100)
@@ -577,6 +586,8 @@ int32_t tjx_decompress_to_i420(
     set_err(err, err_len, "output size does not match the JPEG header");
     return -3;
   }
+  if (ik_check_dims(w, h, err, err_len))
+    return -6;
   if (cs != TJCS_YCbCr && cs != TJCS_GRAY)
   {
     set_err(err, err_len, "only YCbCr and grayscale JPEGs can be decoded to YUV planes");
@@ -683,6 +694,8 @@ int32_t tjx_compress_from_i420(
     set_err(err, err_len, "invalid arguments");
     return -1;
   }
+  if (ik_check_dims(width, height, err, err_len))
+    return -6;
   int sy, su, sv;
   if (!i420_strides(width, stride_y, stride_u, stride_v, &sy, &su, &sv))
   {
@@ -767,6 +780,20 @@ int32_t tjx_transform_simple(
   {
     set_err(err, err_len, "tjInitTransform failed");
     return -2;
+  }
+
+  /* A transform holds every coefficient of the image in memory. */
+  int src_w = 0, src_h = 0, src_subsamp = 0, src_cs = 0;
+  if (tjDecompressHeader3(h, in_jpeg, (unsigned long)in_len, &src_w, &src_h, &src_subsamp, &src_cs) != 0)
+  {
+    set_err(err, err_len, last_err(h));
+    tjDestroy(h);
+    return -3;
+  }
+  if (ik_check_dims(src_w, src_h, err, err_len))
+  {
+    tjDestroy(h);
+    return -6;
   }
 
   tjtransform xform;

@@ -363,6 +363,9 @@ hooks:
 - **`Duplicate resources` during `:app:mergeDebugJniLibFolders`**
   - Remove any manual copies of `.so` under `android/app/src/main/jniLibs`. Native Assets already places them there.
 
+- **`Image too large`**
+  - Every codec refuses images of more than 2^28 pixels (268 MP, which is 1 GiB as RGBA). The check runs on the header, before any memory is allocated: a file of a few bytes can declare 65535 × 65535 pixels.
+
 ---
 
 ## Performance Tips

@@ -65,7 +65,11 @@ final class TurboJpegBuild extends LibBuilder {
     final cb = CBuilder.library(
       name: '${input.packageName}_turbo_jpeg',
       assetName: 'src/jpeg/turbo_jpeg.dart',
-      sources: [p.join('native', 'jpeg', 'turbo_jpeg.c')],
+      sources: [
+        p.join('native', 'jpeg', 'turbo_jpeg.c'),
+        p.join('native', 'jpeg', 'turbo_jpeg.h'),
+        p.join('native', 'common', 'ik_pixel.h'),
+      ],
       includes: includePaths,
       libraries: input.config.code.targetOS == OS.windows
           ? windowsLibs

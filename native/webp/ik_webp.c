@@ -281,6 +281,9 @@ IK_EXPORT int32_t ik_webp_encode_from_pixels_ex(const uint8_t *pixels,
     err_set((char *)err, err_cap, "bad args");
     return -1;
   }
+  // Before the temporary RGBA copy some pixel formats need.
+  if (ik_check_dims(width, height, (char *)err, err_cap))
+    return -6;
 
   WebPConfig cfg;
   if (!WebPConfigInit(&cfg))

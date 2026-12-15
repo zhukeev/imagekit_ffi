@@ -1,58 +1,10 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:imagekit_ffi/imagekit_ffi.dart';
 import 'package:test/test.dart';
 
 import 'support/output_fill.dart';
-
-int _crc32(List<int> bytes) {
-  var c = 0xFFFFFFFF;
-  for (final b in bytes) {
-    c ^= b;
-    for (var k = 0; k < 8; k++) {
-      c = c.isOdd ? 0xEDB88320 ^ (c >> 1) : c >> 1;
-    }
-  }
-  return c ^ 0xFFFFFFFF;
-}
-
-List<int> _be32(int v) => [
-  v >> 24 & 0xFF,
-  v >> 16 & 0xFF,
-  v >> 8 & 0xFF,
-  v & 0xFF,
-];
-
-List<int> _chunk(String type, List<int> data) {
-  final body = [...type.codeUnits, ...data];
-  return [..._be32(data.length), ...body, ..._be32(_crc32(body))];
-}
-
-/// An 8-bit PNG of [colorType] built by hand, for layouts the encoder under
-/// test never writes. [samples] holds the bytes of each pixel; [extra] goes
-/// between IHDR and IDAT (PLTE, tRNS).
-Uint8List _png(
-  int w,
-  int h,
-  int colorType,
-  List<List<int>> samples, {
-  List<int> extra = const [],
-}) {
-  final rows = [
-    for (var y = 0; y < h; y++) ...[
-      0, // filter: none
-      for (var x = 0; x < w; x++) ...samples[y * w + x],
-    ],
-  ];
-  return Uint8List.fromList([
-    ...[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
-    ..._chunk('IHDR', [..._be32(w), ..._be32(h), 8, colorType, 0, 0, 0]),
-    ...extra,
-    ..._chunk('IDAT', zlib.encode(rows)),
-    ..._chunk('IEND', const []),
-  ]);
-}
+import 'support/png_file.dart';
 
 /// RGBA → [pf], written independently of the library: colour is kept, alpha
 /// is dropped by the formats that have none, X bytes are 255 and gray is
@@ -111,7 +63,7 @@ void main() {
       image(translucent),
     ),
     'palette with tRNS': (
-      _png(
+      pngFile(
         w,
         h,
         3,
@@ -119,20 +71,20 @@ void main() {
           for (final i in order) [i],
         ],
         extra: [
-          ..._chunk('PLTE', [for (final c in translucent) ...c.take(3)]),
-          ..._chunk('tRNS', [for (final c in translucent) c[3]]),
+          ...pngChunk('PLTE', [for (final c in translucent) ...c.take(3)]),
+          ...pngChunk('tRNS', [for (final c in translucent) c[3]]),
         ],
       ),
       image(translucent),
     ),
     'RGB with a transparent colour key': (
-      _png(
+      pngFile(
         w,
         h,
         2,
         [for (final c in image(opaque)) c.sublist(0, 3)],
         // The key is green, as three 16-bit samples.
-        extra: _chunk('tRNS', [0, 0, 0, 255, 0, 0]),
+        extra: pngChunk('tRNS', [0, 0, 0, 255, 0, 0]),
       ),
       [
         for (final c in image(opaque))
@@ -140,7 +92,7 @@ void main() {
       ],
     ),
     'gray with alpha': (
-      _png(w, h, 4, image(grayAlpha)),
+      pngFile(w, h, 4, image(grayAlpha)),
       [
         for (final [g, a] in image(grayAlpha)) [g, g, g, a],
       ],

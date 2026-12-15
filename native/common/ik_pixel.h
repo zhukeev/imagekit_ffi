@@ -319,7 +319,7 @@ static inline int ik_check_dims(int w, int h, char *err, int err_cap) {
     return -1;
   }
   if ((uint64_t)w * (uint64_t)h > IK_MAX_PIXELS) {
-    ik_set_err(err, err_cap, "Image too large");
+    ik_set_err(err, err_cap, "Image too large (more than 2^28 pixels)");
     return -1;
   }
   return 0;

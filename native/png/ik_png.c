@@ -389,13 +389,18 @@ int32_t ik_png_get_info(
 
   if (!png_image_begin_read_from_memory(&image, png_bytes, (size_t)len))
   {
-    set_err(err, err_len, image.message ? image.message : "png begin read failed");
+    set_err(err, err_len, image.message[0] ? image.message : "png begin read failed");
     return -2;
   }
 
-  *out_w = (int32_t)image.width;
-  *out_h = (int32_t)image.height;
+  /* PNG dimensions fit in 31 bits. */
+  const int w = (int)image.width, h = (int)image.height;
   png_image_free(&image);
+  /* Callers size their buffers from this, so an absurd header stops here. */
+  if (ik_check_dims(w, h, err, err_len))
+    return -6;
+  *out_w = w;
+  *out_h = h;
   set_err(err, err_len, NULL);
   return 0;
 }
@@ -454,6 +459,8 @@ int32_t ik_png_decode_to_pixels(
     ik_set_err(err, err_len, "invalid arguments");
     return -1;
   }
+  if (ik_check_dims(out_w, out_h, err, err_len))
+    return -6;
 
   const int bpp = ik_pf_bpp(out_pf);
   if (bpp == 0)
@@ -566,6 +573,8 @@ int32_t ik_png_encode_from_pixels(
     set_err(err, err_len, "invalid arguments");
     return -1;
   }
+  if (ik_check_dims(width, height, err, err_len))
+    return -6;
 
   int direct_fmt = 0;
   int png_fmt = PNG_FORMAT_RGBA;
@@ -699,8 +708,13 @@ int32_t ik_png_transform_simple(
   image.version = PNG_IMAGE_VERSION;
   if (!png_image_begin_read_from_memory(&image, in_png, (size_t)in_len))
   {
-    set_err(err, err_len, image.message ? image.message : "png begin read failed");
+    set_err(err, err_len, image.message[0] ? image.message : "png begin read failed");
     return -2;
+  }
+  if (ik_check_dims((int)image.width, (int)image.height, err, err_len))
+  {
+    png_image_free(&image);
+    return -6;
   }
   image.format = PNG_FORMAT_RGBA;
 
@@ -884,6 +898,8 @@ int32_t ik_png_encode_from_pixels_ex(
     set_err(err, err_len, "invalid arguments");
     return -1;
   }
+  if (ik_check_dims(width, height, (char *)err, err_len))
+    return -6;
 
   if (bpp_for_pf(pf) == 0 || pf == 11 /* CMYK */)
   {
