@@ -1,4 +1,5 @@
 #include "ik_png.h"
+#include "../common/ik_pixel.h"
 #include <png.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,8 +91,8 @@ static int bpp_for_pf(int pf)
   }
 }
 
-/* For libpng simplified API we use PNG_FORMAT_RGBA/PNG_FORMAT_RGB/PNG_FORMAT_GRAY as IO formats.
-   We then swizzle to/from the user PixelFormat when necessary. */
+/* The simplified-API encoder is fed PNG_FORMAT_RGBA, PNG_FORMAT_RGB or
+   PNG_FORMAT_GRAY; every other PixelFormat is repacked to RGBA first. */
 static int can_direct_png_format_for_pf(int pf, int *out_png_fmt)
 {
   switch (pf)
@@ -108,106 +109,6 @@ static int can_direct_png_format_for_pf(int pf, int *out_png_fmt)
   default:
     *out_png_fmt = PNG_FORMAT_RGBA;
     return 0; /* others: go via RGBA + swizzle */
-  }
-}
-
-/* Swizzles from RGBA32 -> destination PF into out row. */
-static void swizzle_from_rgba(const uint8_t *src_rgba, uint8_t *dst, int pf, int pixels)
-{
-  switch (pf)
-  {
-  case 7: /* RGBA -> RGBA */
-    memcpy(dst, src_rgba, (size_t)pixels * 4);
-    break;
-  case 0: /* RGBA -> RGB */
-    for (int i = 0; i < pixels; ++i)
-    {
-      dst[3 * i + 0] = src_rgba[4 * i + 0];
-      dst[3 * i + 1] = src_rgba[4 * i + 1];
-      dst[3 * i + 2] = src_rgba[4 * i + 2];
-    }
-    break;
-  case 1: /* RGBA -> BGR */
-    for (int i = 0; i < pixels; ++i)
-    {
-      dst[3 * i + 0] = src_rgba[4 * i + 2];
-      dst[3 * i + 1] = src_rgba[4 * i + 1];
-      dst[3 * i + 2] = src_rgba[4 * i + 0];
-    }
-    break;
-  case 2: /* RGBA -> RGBX (opaque X) */
-    for (int i = 0; i < pixels; ++i)
-    {
-      dst[4 * i + 0] = src_rgba[4 * i + 0];
-      dst[4 * i + 1] = src_rgba[4 * i + 1];
-      dst[4 * i + 2] = src_rgba[4 * i + 2];
-      dst[4 * i + 3] = 0xFF;
-    }
-    break;
-  case 5: /* RGBA -> XRGB */
-    for (int i = 0; i < pixels; ++i)
-    {
-      dst[4 * i + 0] = 0xFF;
-      dst[4 * i + 1] = src_rgba[4 * i + 0];
-      dst[4 * i + 2] = src_rgba[4 * i + 1];
-      dst[4 * i + 3] = src_rgba[4 * i + 2];
-    }
-    break;
-  case 3: /* RGBA -> BGRX */
-    for (int i = 0; i < pixels; ++i)
-    {
-      dst[4 * i + 0] = src_rgba[4 * i + 2];
-      dst[4 * i + 1] = src_rgba[4 * i + 1];
-      dst[4 * i + 2] = src_rgba[4 * i + 0];
-      dst[4 * i + 3] = 0xFF;
-    }
-    break;
-  case 4: /* RGBA -> XBGR */
-    for (int i = 0; i < pixels; ++i)
-    {
-      dst[4 * i + 0] = 0xFF;
-      dst[4 * i + 1] = src_rgba[4 * i + 2];
-      dst[4 * i + 2] = src_rgba[4 * i + 1];
-      dst[4 * i + 3] = src_rgba[4 * i + 0];
-    }
-    break;
-  case 8: /* RGBA -> BGRA */
-    for (int i = 0; i < pixels; ++i)
-    {
-      dst[4 * i + 0] = src_rgba[4 * i + 2];
-      dst[4 * i + 1] = src_rgba[4 * i + 1];
-      dst[4 * i + 2] = src_rgba[4 * i + 0];
-      dst[4 * i + 3] = src_rgba[4 * i + 3];
-    }
-    break;
-  case 9: /* RGBA -> ABGR */
-    for (int i = 0; i < pixels; ++i)
-    {
-      dst[4 * i + 0] = src_rgba[4 * i + 3];
-      dst[4 * i + 1] = src_rgba[4 * i + 2];
-      dst[4 * i + 2] = src_rgba[4 * i + 1];
-      dst[4 * i + 3] = src_rgba[4 * i + 0];
-    }
-    break;
-  case 10: /* RGBA -> ARGB */
-    for (int i = 0; i < pixels; ++i)
-    {
-      dst[4 * i + 0] = src_rgba[4 * i + 3];
-      dst[4 * i + 1] = src_rgba[4 * i + 0];
-      dst[4 * i + 2] = src_rgba[4 * i + 1];
-      dst[4 * i + 3] = src_rgba[4 * i + 2];
-    }
-    break;
-  case 6: /* RGBA -> GRAY (luma approx) */
-    for (int i = 0; i < pixels; ++i)
-    {
-      uint8_t r = src_rgba[4 * i + 0], g = src_rgba[4 * i + 1], b = src_rgba[4 * i + 2];
-      dst[i] = (uint8_t)((299 * r + 587 * g + 114 * b) / 1000);
-    }
-    break;
-  default:
-    /* CMYK or unknown: leave undefined; caller shouldn't get here. */
-    break;
   }
 }
 
@@ -501,6 +402,47 @@ int32_t ik_png_get_info(
 
 /* ================= decode ================= */
 
+/* How a layout comes out of libpng's simplified API.
+ *
+ * libpng reads straight into the caller's buffer wherever it would neither
+ * composite nor re-weight the picture:
+ *   - the 4-byte layouts are read as RGBA, with straight alpha (255 if the
+ *     file has none), and reordered in place;
+ *   - rgb and bgr, when the file has no transparency. With transparency
+ *     libpng flattens the picture onto a background colour (onto the output
+ *     buffer's old contents if none is given);
+ *   - gray, when the file is grayscale without transparency. libpng turns
+ *     colour into gray by weighting linear light; the other codecs use
+ *     BT.601 luma.
+ * The rest is read into a temporary image and converted with the shared
+ * helpers, which keep each pixel's colour and drop its alpha, like the
+ * other codecs. */
+enum
+{
+  READ_RGBA_IN_PLACE, /* 4-byte layouts */
+  READ_DIRECT,        /* libpng has the layout itself */
+  READ_VIA_RGBA,      /* file with transparency -> rgb, bgr, gray */
+  READ_VIA_RGB        /* opaque colour file -> gray */
+};
+
+static int read_plan(int pf, png_uint_32 file_format, png_uint_32 *fmt)
+{
+  const int has_alpha = (file_format & PNG_FORMAT_FLAG_ALPHA) != 0;
+  const int has_color = (file_format & PNG_FORMAT_FLAG_COLOR) != 0;
+  *fmt = PNG_FORMAT_RGBA;
+  if (ik_pf_bpp(pf) == 4)
+    return READ_RGBA_IN_PLACE;
+  if (has_alpha)
+    return READ_VIA_RGBA;
+  if (pf == IK_PF_GRAY)
+  {
+    *fmt = has_color ? PNG_FORMAT_RGB : PNG_FORMAT_GRAY;
+    return has_color ? READ_VIA_RGB : READ_DIRECT;
+  }
+  *fmt = pf == IK_PF_BGR ? PNG_FORMAT_BGR : PNG_FORMAT_RGB;
+  return READ_DIRECT;
+}
+
 int32_t ik_png_decode_to_pixels(
     const uint8_t *png_bytes, int32_t len,
     uint8_t *out_pixels, int32_t out_pitch,
@@ -509,81 +451,101 @@ int32_t ik_png_decode_to_pixels(
 {
   if (!png_bytes || len <= 0 || !out_pixels || out_w <= 0 || out_h <= 0)
   {
-    set_err(err, err_len, "invalid arguments");
+    ik_set_err(err, err_len, "invalid arguments");
     return -1;
   }
 
-  int direct_fmt = 0;
-  int png_fmt = PNG_FORMAT_RGBA;
-  int bpp = bpp_for_pf(out_pf);
+  const int bpp = ik_pf_bpp(out_pf);
   if (bpp == 0)
   {
-    set_err(err, err_len, "pixel format not supported");
+    ik_set_err(err, err_len, "pixel format not supported");
     return -5;
   }
-  direct_fmt = can_direct_png_format_for_pf(out_pf, &png_fmt);
+  if (out_pitch != 0 && out_pitch < out_w * bpp)
+  {
+    ik_set_err(err, err_len, "pitch is shorter than a row");
+    return -1;
+  }
+  const int stride = out_pitch > 0 ? out_pitch : out_w * bpp;
 
   png_image image;
   memset(&image, 0, sizeof(image));
   image.version = PNG_IMAGE_VERSION;
   if (!png_image_begin_read_from_memory(&image, png_bytes, (size_t)len))
   {
-    set_err(err, err_len, image.message ? image.message : "png begin read failed");
+    ik_set_err(err, err_len, image.message[0] ? image.message : "png begin read failed");
     return -2;
   }
 
   if ((int32_t)image.width != out_w || (int32_t)image.height != out_h)
   {
     png_image_free(&image);
-    set_err(err, err_len, "dimension mismatch");
+    ik_set_err(err, err_len, "dimension mismatch");
     return -3;
   }
 
-  if (direct_fmt)
+  const int has_alpha = (image.format & PNG_FORMAT_FLAG_ALPHA) != 0;
+  png_uint_32 fmt = PNG_FORMAT_RGBA;
+  const int plan = read_plan(out_pf, image.format, &fmt);
+  image.format = fmt;
+
+  /* A background is never needed: no path below composites, so the output
+   * buffer's old contents are never read. */
+  if (plan == READ_RGBA_IN_PLACE || plan == READ_DIRECT)
   {
-    image.format = png_fmt;
-    png_int_32 stride = (out_pitch > 0) ? out_pitch : 0;
-    int ok = png_image_finish_read(&image, NULL, out_pixels, stride, NULL);
+    const int ok = png_image_finish_read(&image, NULL, out_pixels, stride, NULL);
     png_image_free(&image);
     if (!ok)
     {
-      set_err(err, err_len, "png finish read failed");
+      ik_set_err(err, err_len, image.message[0] ? image.message : "png finish read failed");
       return -2;
     }
-    set_err(err, err_len, NULL);
+    /* RGBA is done, and so is RGBX when libpng filled the fourth byte. */
+    if (plan == READ_RGBA_IN_PLACE && out_pf != IK_PF_RGBA &&
+        !(out_pf == IK_PF_RGBX && !has_alpha))
+    {
+      for (int y = 0; y < out_h; ++y)
+        ik_row_rgba_in_place(out_pixels + (size_t)y * (size_t)stride, out_w, out_pf);
+    }
+    ik_set_err(err, err_len, NULL);
     return 0;
   }
 
-  /* Read as RGBA first, then swizzle to requested PF. */
-  image.format = PNG_FORMAT_RGBA;
-  size_t tmp_sz = (size_t)image.width * image.height * 4;
-  uint8_t *tmp = (uint8_t *)malloc(tmp_sz);
+  const int tmp_bpp = plan == READ_VIA_RGBA ? 4 : 3;
+  uint8_t *tmp = (uint8_t *)malloc((size_t)out_w * (size_t)out_h * (size_t)tmp_bpp);
   if (!tmp)
   {
     png_image_free(&image);
-    set_err(err, err_len, "oom");
+    ik_set_err(err, err_len, "oom");
     return -3;
   }
 
-  int ok = png_image_finish_read(&image, NULL, tmp, 0, NULL);
+  const int ok = png_image_finish_read(&image, NULL, tmp, 0, NULL);
   png_image_free(&image);
   if (!ok)
   {
     free(tmp);
-    set_err(err, err_len, "png finish read failed");
+    ik_set_err(err, err_len, image.message[0] ? image.message : "png finish read failed");
     return -2;
   }
 
-  const int stride_out = (out_pitch > 0) ? out_pitch : (out_w * bpp);
-  for (int y = 0; y < out_h; ++y)
+  if (plan == READ_VIA_RGBA)
   {
-    const uint8_t *src = tmp + (size_t)y * out_w * 4;
-    uint8_t *dst = out_pixels + (size_t)y * stride_out;
-    swizzle_from_rgba(src, dst, out_pf, out_w);
+    ik_rgba_to_pf(tmp, out_w, out_h, out_pixels, stride, out_pf);
+  }
+  else
+  {
+    for (int y = 0; y < out_h; ++y)
+    {
+      const uint8_t *s = tmp + (size_t)y * (size_t)out_w * 3;
+      uint8_t *d = out_pixels + (size_t)y * (size_t)stride;
+      for (int x = 0; x < out_w; ++x, s += 3)
+        d[x] = ik_luma(s[0], s[1], s[2]);
+    }
   }
 
   free(tmp);
-  set_err(err, err_len, NULL);
+  ik_set_err(err, err_len, NULL);
   return 0;
 }
 

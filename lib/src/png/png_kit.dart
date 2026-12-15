@@ -115,6 +115,10 @@ final class PngKit extends ImageCodec with FfiHelpers {
   ///
   /// The result length is `width * height * pixelFormat.bytesPerPixel`.
   /// [flags] is currently ignored (kept for interface parity with JPEG).
+  ///
+  /// Formats without alpha keep each pixel's colour and drop its alpha, as
+  /// in the other codecs: a transparent PNG is not flattened onto a
+  /// background. [PixelFormat.gray] is the BT.601 luma of the colour.
   @override
   Uint8List decode(
     Uint8List pngBytes, {

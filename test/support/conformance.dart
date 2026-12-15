@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:imagekit_ffi/imagekit_ffi.dart';
 import 'package:test/test.dart';
 
+import 'output_fill.dart';
+
 /// Checks shared by every codec.
 ///
 /// [fixtures] maps a file under `test/fixtures/` to its reference RGBA
@@ -77,6 +79,27 @@ void codecConformance(
       }
     });
 
+    test('decode writes every output byte, and only those', () {
+      // The output buffer starts uninitialised, so whatever a decoder skips
+      // reaches the caller as stale memory. Transparency is where that
+      // happens: a pixel that is "not drawn" must still get a value.
+      final inputs = {
+        'translucent image': codec.encode(_translucentRgba(w, h), w, h),
+        for (final file in fixtures.keys)
+          file: File('test/fixtures/$file').readAsBytesSync(),
+      };
+      for (final MapEntry(key: input, value: bytes) in inputs.entries) {
+        for (final pf in PixelFormat.values.where(
+          (f) => !skipFormats.contains(f),
+        )) {
+          final (a, b) = underBothFills(
+            () => codec.decode(bytes, pixelFormat: pf),
+          );
+          expect(a, b, reason: '$input as $pf');
+        }
+      }
+    });
+
     test('honours a row pitch', () {
       const pitch = w * 4 + 12;
       final padded = Uint8List(pitch * h);
@@ -139,6 +162,26 @@ void _expectClose(
     sum += (got[i] - want[i]).abs();
   }
   expect(sum / got.length, lessThanOrEqualTo(tolerance), reason: reason);
+}
+
+/// Opaque, fully transparent (with colour underneath) and partly transparent
+/// pixels, side by side.
+Uint8List _translucentRgba(int w, int h) {
+  final px = Uint8List(w * h * 4);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final i = (y * w + x) * 4;
+      px[i] = x * 255 ~/ (w - 1);
+      px[i + 1] = y * 255 ~/ (h - 1);
+      px[i + 2] = 255 - px[i];
+      px[i + 3] = switch (x * 3 ~/ w) {
+        0 => 255,
+        1 => 0,
+        _ => 16 + y * 224 ~/ (h - 1),
+      };
+    }
+  }
+  return px;
 }
 
 bool _hasAlpha(PixelFormat pf) => const {

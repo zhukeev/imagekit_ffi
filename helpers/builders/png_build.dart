@@ -79,7 +79,11 @@ final class PngBuild extends LibBuilder {
     final cb = CBuilder.library(
       name: '${input.packageName}_png',
       assetName: 'src/png/png_kit.dart',
-      sources: [p.join('native', 'png', 'ik_png.c')],
+      sources: [
+        p.join('native', 'png', 'ik_png.c'),
+        p.join('native', 'png', 'ik_png.h'),
+        p.join('native', 'common', 'ik_pixel.h'),
+      ],
       includes: includePaths,
       libraries: isWindows
           ? [pngName, zlibName, 'libucrt', 'libvcruntime']
