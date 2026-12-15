@@ -117,6 +117,170 @@ static inline void ik_write_px(uint8_t *d, int pf, const uint8_t *rgba) {
   }
 }
 
+/* Converts [n] RGBA pixels at [s] into format [pf] at [d], which must not
+ * overlap [s] (see ik_row_rgba_in_place for that).
+ *
+ * One plain loop per format instead of a switch per pixel, so the compiler
+ * can vectorise each. */
+static inline void ik_row_from_rgba(const uint8_t *s, uint8_t *d, int n, int pf) {
+  int i;
+  switch (pf) {
+    case IK_PF_RGBA:
+      memcpy(d, s, (size_t)n * 4);
+      break;
+    case IK_PF_RGB:
+      for (i = 0; i < n; ++i, s += 4, d += 3) {
+        const uint8_t r = s[0], g = s[1], b = s[2];
+        d[0] = r; d[1] = g; d[2] = b;
+      }
+      break;
+    case IK_PF_BGR:
+      for (i = 0; i < n; ++i, s += 4, d += 3) {
+        const uint8_t r = s[0], g = s[1], b = s[2];
+        d[0] = b; d[1] = g; d[2] = r;
+      }
+      break;
+    case IK_PF_GRAY:
+      for (i = 0; i < n; ++i, s += 4) d[i] = ik_luma(s[0], s[1], s[2]);
+      break;
+    case IK_PF_RGBX:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t r = s[0], g = s[1], b = s[2];
+        d[0] = r; d[1] = g; d[2] = b; d[3] = 255;
+      }
+      break;
+    case IK_PF_BGRX:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t r = s[0], g = s[1], b = s[2];
+        d[0] = b; d[1] = g; d[2] = r; d[3] = 255;
+      }
+      break;
+    case IK_PF_XBGR:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t r = s[0], g = s[1], b = s[2];
+        d[0] = 255; d[1] = b; d[2] = g; d[3] = r;
+      }
+      break;
+    case IK_PF_XRGB:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t r = s[0], g = s[1], b = s[2];
+        d[0] = 255; d[1] = r; d[2] = g; d[3] = b;
+      }
+      break;
+    case IK_PF_BGRA:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t r = s[0], g = s[1], b = s[2], a = s[3];
+        d[0] = b; d[1] = g; d[2] = r; d[3] = a;
+      }
+      break;
+    case IK_PF_ABGR:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t r = s[0], g = s[1], b = s[2], a = s[3];
+        d[0] = a; d[1] = b; d[2] = g; d[3] = r;
+      }
+      break;
+    case IK_PF_ARGB:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t r = s[0], g = s[1], b = s[2], a = s[3];
+        d[0] = a; d[1] = r; d[2] = g; d[3] = b;
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+/* Converts [n] RGBA pixels at [p] into the 4-byte format [pf], in place.
+ *
+ * Works through a small local buffer, block by block: an in-place loop
+ * leaves the bytes that keep their position alone, and those gaps stop the
+ * compiler from vectorising it. Copying a block out first turns it into the
+ * loop above, at no visible cost (the block stays in the L1 cache). */
+static inline void ik_row_rgba_in_place(uint8_t *p, int n, int pf) {
+  uint8_t block[4 * 256];
+  if (pf == IK_PF_RGBA || ik_pf_bpp(pf) != 4) return;
+  while (n > 0) {
+    const int m = n < 256 ? n : 256;
+    memcpy(block, p, (size_t)m * 4);
+    ik_row_from_rgba(block, p, m, pf);
+    p += (size_t)m * 4;
+    n -= m;
+  }
+}
+
+/* Converts [n] pixels of format [pf] at [s] into RGBA at [d], which must not
+ * overlap [s]. Formats without alpha become opaque. */
+static inline void ik_row_to_rgba(const uint8_t *s, uint8_t *d, int n, int pf) {
+  int i;
+  switch (pf) {
+    case IK_PF_RGBA:
+      memcpy(d, s, (size_t)n * 4);
+      break;
+    case IK_PF_RGB:
+      for (i = 0; i < n; ++i, s += 3, d += 4) {
+        d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
+      }
+      break;
+    case IK_PF_BGR:
+      for (i = 0; i < n; ++i, s += 3, d += 4) {
+        d[0] = s[2]; d[1] = s[1]; d[2] = s[0]; d[3] = 255;
+      }
+      break;
+    case IK_PF_GRAY:
+      for (i = 0; i < n; ++i, d += 4) {
+        d[0] = d[1] = d[2] = s[i]; d[3] = 255;
+      }
+      break;
+    case IK_PF_RGBX:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t r = s[0], g = s[1], b = s[2];
+        d[0] = r; d[1] = g; d[2] = b; d[3] = 255;
+      }
+      break;
+    case IK_PF_BGRX:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t b = s[0], g = s[1], r = s[2];
+        d[0] = r; d[1] = g; d[2] = b; d[3] = 255;
+      }
+      break;
+    case IK_PF_XBGR:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t b = s[1], g = s[2], r = s[3];
+        d[0] = r; d[1] = g; d[2] = b; d[3] = 255;
+      }
+      break;
+    case IK_PF_XRGB:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t r = s[1], g = s[2], b = s[3];
+        d[0] = r; d[1] = g; d[2] = b; d[3] = 255;
+      }
+      break;
+    case IK_PF_BGRA:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t b = s[0], g = s[1], r = s[2], a = s[3];
+        d[0] = r; d[1] = g; d[2] = b; d[3] = a;
+      }
+      break;
+    case IK_PF_ABGR:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t a = s[0], b = s[1], g = s[2], r = s[3];
+        d[0] = r; d[1] = g; d[2] = b; d[3] = a;
+      }
+      break;
+    case IK_PF_ARGB:
+      for (i = 0; i < n; ++i, s += 4, d += 4) {
+        const uint8_t a = s[0], r = s[1], g = s[2], b = s[3];
+        d[0] = r; d[1] = g; d[2] = b; d[3] = a;
+      }
+      break;
+    default: /* same as ik_read_px: opaque black */
+      for (i = 0; i < n; ++i, d += 4) {
+        d[0] = d[1] = d[2] = 0; d[3] = 255;
+      }
+      break;
+  }
+}
+
 /* Converts a tightly packed RGBA image into [pf] at [dst] with [dst_stride]
  * (0 = tight). Fast path when [pf] is RGBA and rows are tight. */
 static inline void ik_rgba_to_pf(const uint8_t *rgba, int w, int h,
@@ -128,9 +292,8 @@ static inline void ik_rgba_to_pf(const uint8_t *rgba, int w, int h,
     return;
   }
   for (int y = 0; y < h; ++y) {
-    const uint8_t *s = rgba + (size_t)y * (size_t)w * 4;
-    uint8_t *d = dst + (size_t)y * (size_t)dst_stride;
-    for (int x = 0; x < w; ++x) ik_write_px(d + (size_t)x * bpp, pf, s + (size_t)x * 4);
+    ik_row_from_rgba(rgba + (size_t)y * (size_t)w * 4,
+                     dst + (size_t)y * (size_t)dst_stride, w, pf);
   }
 }
 
@@ -144,9 +307,8 @@ static inline void ik_pf_to_rgba(const uint8_t *src, int w, int h,
     return;
   }
   for (int y = 0; y < h; ++y) {
-    const uint8_t *s = src + (size_t)y * (size_t)src_stride;
-    uint8_t *d = rgba + (size_t)y * (size_t)w * 4;
-    for (int x = 0; x < w; ++x) ik_read_px(s + (size_t)x * bpp, pf, d + (size_t)x * 4);
+    ik_row_to_rgba(src + (size_t)y * (size_t)src_stride,
+                   rgba + (size_t)y * (size_t)w * 4, w, pf);
   }
 }
 
