@@ -34,22 +34,10 @@ extern "C"
       int32_t out_w, int32_t out_h, int32_t out_pf,
       char *err, int32_t err_len);
 
-  /* Encode interleaved pixels -> PNG.
-     pf is the "PixelFormat" enum from Dart.
-     pitch: bytes per row (0 = tight).
-     Returns malloc'ed *out_png which must be freed via ik_png_free(). */
-  IKPNG_EXPORT int32_t ik_png_encode_from_pixels(
-      const uint8_t *pixels,
-      int32_t width,
-      int32_t pitch,
-      int32_t height,
-      int32_t pf,
-      uint8_t **out_png,
-      int64_t *out_len,
-      char *err, int32_t err_len);
-
   /* Lossless-like transform by full decode -> pixel transform -> encode.
-     Mirrors JPEG’s tjx_transform_simple signature. */
+     Mirrors JPEG’s tjx_transform_simple signature. The result is encoded
+     as ik_png_encode_from_pixels_ex does with IK_PNG_LEVEL_AUTO and
+     IK_PNG_STRATEGY_AUTO, and carries an sRGB chunk. */
   IKPNG_EXPORT int32_t ik_png_transform_simple(
       const uint8_t *in_png, int32_t in_len,
       int32_t op,      /* TransformOp */
@@ -59,16 +47,33 @@ extern "C"
       int32_t flags, /* ignored for PNG, kept for symmetry */
       char *err, int32_t err_len);
 
+/* compression_level: let the encoder pick 4 or 6 from the picture. */
+#define IK_PNG_LEVEL_AUTO (-1)
+
+/* strategy: how zlib codes the filtered rows.
+   AUTO with IK_PNG_LEVEL_AUTO picks deflate, RLE or Huffman-only from
+   samples of the picture; with an explicit level it is libpng's own default
+   (FILTERED when rows are filtered, DEFLATE when they are not). */
+#define IK_PNG_STRATEGY_AUTO 0
+#define IK_PNG_STRATEGY_DEFLATE 1  /* Z_DEFAULT_STRATEGY */
+#define IK_PNG_STRATEGY_FILTERED 2 /* Z_FILTERED */
+#define IK_PNG_STRATEGY_RLE 3      /* Z_RLE: ignores the level */
+#define IK_PNG_STRATEGY_HUFFMAN 4  /* Z_HUFFMAN_ONLY: ignores the level */
+
+  /* Encode interleaved pixels -> PNG.
+     pf is the "PixelFormat" enum from Dart; pitch is bytes per row.
+     Returns malloc'ed *out_png which must be freed via ik_png_free(). */
   IKPNG_EXPORT int32_t ik_png_encode_from_pixels_ex(const uint8_t *pixels,
                                        int32_t width, int32_t pitch, int32_t height,
                                        int32_t pf,
-                                       int32_t compression_level, // 0..9
+                                       int32_t compression_level, // 0..9, or IK_PNG_LEVEL_AUTO
                                        int32_t filter_mask,       // libpng filter mask, e.g. PNG_ALL_FILTERS
                                        int32_t interlace,         // 0=none, 1=Adam7
+                                       int32_t strategy,          // IK_PNG_STRATEGY_*
                                        uint8_t **out_png, int64_t *out_len,
                                        uint8_t *err, int32_t err_len);
 
-  /* Free buffer allocated by ik_png_encode_from_pixels/ik_png_transform_simple. */
+  /* Free buffer allocated by ik_png_encode_from_pixels_ex/ik_png_transform_simple. */
   IKPNG_EXPORT void ik_png_free(uint8_t *p);
 
 #ifdef __cplusplus

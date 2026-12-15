@@ -3,7 +3,7 @@ library;
 export 'src/jpeg/turbo_jpeg.dart';
 export 'src/core/imagekit_core.dart';
 export 'src/core/animation.dart';
-export 'src/png/png_kit.dart' show PngKit, PngFilters;
+export 'src/png/png_kit.dart' show PngKit, PngFilters, PngStrategy;
 export 'src/webp/webp.dart';
 export 'src/bmp/bmp.dart' show BmpCodec, BmpException;
 export 'src/qoi/qoi.dart' show QoiCodec, QoiException;

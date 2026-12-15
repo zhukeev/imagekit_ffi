@@ -65,3 +65,16 @@ Uint8List pngFile(
     ...pngChunk('IEND', const []),
   ]);
 }
+
+/// The chunks of [png] in file order, as (type, data).
+List<(String, Uint8List)> pngChunks(Uint8List png) {
+  final chunks = <(String, Uint8List)>[];
+  final view = ByteData.sublistView(png);
+  for (var at = 8; at + 12 <= png.length;) {
+    final length = view.getUint32(at);
+    final type = String.fromCharCodes(png, at + 4, at + 8);
+    chunks.add((type, Uint8List.sublistView(png, at + 8, at + 8 + length)));
+    at += 12 + length;
+  }
+  return chunks;
+}

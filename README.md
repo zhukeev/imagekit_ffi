@@ -19,6 +19,7 @@ Encode and decode **JPEG**, **PNG**, **WebP**, **GIF**, **AVIF**, **JPEG XL**, *
 - **PNG (libpng):**
   - Read header
   - Decode/encode interleaved RGB(A), BGR(A), GRAY
+  - Encoder picks the zlib level and strategy from the picture: about 2.5× faster than zlib's default level on real pictures, up to 9× on photographs, at about the same file size
 
 - **WebP (libwebp + sharpyuv):**
   - Read header
@@ -90,11 +91,13 @@ final png = PngKit();
 final pngRgba = png.decode(pngBytes, pixelFormat: PixelFormat.rgba);
 final pngOut = png.encode(pngRgba, width, height, pixelFormat: PixelFormat.rgba);
 
-// PNG is lossless, so `quality` is ignored. Trade speed for size instead:
-final fastPng = png.encode(
+// PNG is lossless, so `quality` is ignored. The zlib level and strategy are
+// chosen from the picture; set them to trade speed for size yourself:
+final smallPng = png.encode(
   pngRgba, width, height,
-  compressionLevel: 1, // zlib 0..9, default 6
-  filters: PngFilters.sub, // default PngFilters.adaptive
+  compressionLevel: 9, // zlib 0..9
+  strategy: PngStrategy.deflate,
+  filters: PngFilters.adaptive, // the default
 );
 
 // WebP header + encode:
@@ -174,6 +177,38 @@ final jpg2 = tj.compressFromYuv420PlanesPtr(
   yPtr, yStride, uPtr, uStride, vPtr, vStride, width, height, quality: 90,
 );
 ```
+
+---
+
+## PNG Encode Settings
+
+PNG is lossless: its settings only trade encoding time against file size. With `compressionLevel` and `strategy` left out, `PngKit.encode` picks both from the picture. It compresses a few rows in several ways first, and the sizes decide:
+
+- **Strategy.** On photographs, Huffman codes alone (or with run lengths) are several times faster than deflate and give a smaller file. On graphics deflate is far smaller. The encoder takes `PngStrategy.huffman` or `PngStrategy.rle` only where the samples are no larger than with deflate. Where deflate has a lot to find and a row is under 1 KB (a gray picture under 1023 pixels wide, an RGBA one under 256), it does not try them: zlib then reaches dozens of rows back, and samples of a few rows say too little.
+- **Level.** zlib level 4 is two to four times faster than 6 and usually within 10 % of its size, but on smooth shading and text it can double the file. The encoder uses 4, and 6 where the samples show that 4 would cost over 12 %.
+
+Measured on an Apple M-series laptop, RGBA input, against zlib's default, level 6, as libpng writes it:
+
+| Picture | Level 6 | Default | File size | Chosen |
+|---|---:|---:|---:|---|
+| Photograph, 850×566 | 2.7 MP/s | 24.0 MP/s | 93 % | Huffman |
+| Photograph cut out on transparency, 850×566 | 5.2 MP/s | 16.7 MP/s | 110 % | deflate, level 4 |
+| Application icon, 512×512 | 4.9 MP/s | 22.9 MP/s | 100 % | RLE |
+| Another application icon, 512×512 | 7.6 MP/s | 20.3 MP/s | 109 % | deflate, level 4 |
+| Photograph and graphics on one page, 1280×800 | 8.9 MP/s | 25.4 MP/s | 109 % | deflate, level 4 |
+| Screenshot of an interface, 1280×800 | 27.9 MP/s | 42.4 MP/s | 105 % | deflate, level 4 |
+| Page of text, 1200×1600 | 42.3 MP/s | 53.1 MP/s | 77 % | deflate, level 4 |
+| Logo in flat colours, 512×512 | 12.8 MP/s | 12.0 MP/s | 100 % | deflate, level 6 |
+| Smooth gradient, 768×512 | 59.0 MP/s | 58.2 MP/s | 100 % | deflate, level 6 |
+
+Over 165 pictures (photographs, icons, screenshots, text, gradients and synthetic worst cases, from 128 to 1600 pixels on a side), each as RGBA, RGB and gray, the default encodes 1.7 times faster on average and the files come to 101 % of the level 6 size. On the 31 real pictures among them it is 2.5 times faster at 103 %. The largest file is 120 % of its level 6 size; 7 of the 495 are over 115 %.
+
+What to expect, and how to change it:
+
+- A picture that ends up at level 6 is the level 6 file, encoded up to 15 % slower: the samples cost time and changed nothing. The worst case measured is synthetic, rows of noise that repeat a few rows down: 25 % slower. A picture under 128 pixels on a side is not sampled at all and gets level 6.
+- Files coded with Huffman or RLE decode 10–20 % slower than deflate ones. For a file that is written once and read many times, pass `strategy: PngStrategy.deflate`; the level is still chosen for you.
+- For the smallest file, pass `compressionLevel: 9`. For zlib's default, pass `compressionLevel: 6`. An explicit level is written exactly as libpng writes it, with nothing sampled.
+- Measure on your own pictures with `dart run benchmark/png_settings.dart path/to/image.png`.
 
 ---
 
@@ -371,7 +406,7 @@ hooks:
 ## Performance Tips
 
 - Decode and encode results are returned without copying: they wrap native memory that is freed when the list is garbage collected.
-- For PNG, `compressionLevel: 1`–`3` encodes several times faster than the default 6 for files about 10–20 % larger. Avoid 9 unless size matters most: it is many times slower for a few percent.
+- PNG picks its zlib level and strategy from the picture: see [PNG Encode Settings](#png-encode-settings). Avoid `compressionLevel: 9` unless size matters most: it is many times slower for a few percent.
 - Measure on your own images with `dart run benchmark/codec_benchmark.dart path/to/image.png`.
 - Prefer JPEG YUV420 planar APIs for camera pipelines.
 - Tune JPEG `flags` (`fastDct`/`accurateDct`) to match your quality/speed needs.

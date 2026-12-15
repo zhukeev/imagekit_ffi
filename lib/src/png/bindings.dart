@@ -96,9 +96,10 @@ external int _ik_png_transform_simple(
     ffi.Int32, // pitch
     ffi.Int32, // height
     ffi.Int32, // pf
-    ffi.Int32, // compression_level (0..9)
+    ffi.Int32, // compression_level (0..9, -1 = chosen from the picture)
     ffi.Int32, // filter_mask (PNG_* bitmask)
     ffi.Int32, // interlace (0/1)
+    ffi.Int32, // strategy (IK_PNG_STRATEGY_*, 0 = not given)
     ffi.Pointer<ffi.Pointer<ffi.Uint8>>, // out_png**
     ffi.Pointer<ffi.Int64>, // out_len
     ffi.Pointer<ffi.Uint8>, // err
@@ -114,6 +115,7 @@ external int _ik_png_encode_from_pixels_ex(
   int compressionLevel,
   int filterMask,
   int interlace,
+  int strategy,
   ffi.Pointer<ffi.Pointer<ffi.Uint8>> outPng,
   ffi.Pointer<ffi.Int64> outLen,
   ffi.Pointer<ffi.Uint8> err,

@@ -1,25 +1,12 @@
 #include "ik_png.h"
 #include "../common/ik_pixel.h"
 #include <png.h>
+#include <zlib.h> /* Z_* strategies */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
 /* --- small helpers ------------------------------------------------------ */
-
-static void set_err(uint8_t *err, int32_t err_len, const char *msg)
-{
-  if (!err || err_len <= 0)
-    return;
-  if (!msg)
-  {
-    err[0] = '\0';
-    return;
-  }
-
-  snprintf((char *)err, (size_t)err_len, "%s", msg);
-  ((char *)err)[err_len - 1] = '\0';
-}
 
 /* growable memory sink for png_set_write_fn */
 struct MemW
@@ -27,6 +14,8 @@ struct MemW
   png_bytep buf;
   size_t size;
   size_t cap;
+  int count_only; /* add up the size, keep nothing */
+  int oom;        /* set when the buffer could not grow */
 };
 
 static void mem_write_data(png_structp png_ptr, png_bytep data, size_t length)
@@ -34,6 +23,12 @@ static void mem_write_data(png_structp png_ptr, png_bytep data, size_t length)
   struct MemW *o = (struct MemW *)png_get_io_ptr(png_ptr);
   if (!o)
     png_error(png_ptr, "no io_ptr");
+
+  if (o->count_only)
+  {
+    o->size += length;
+    return;
+  }
 
   /* ensure capacity */
   if (o->size + length > o->cap)
@@ -43,7 +38,10 @@ static void mem_write_data(png_structp png_ptr, png_bytep data, size_t length)
       ncap *= 2u;
     png_bytep nbuf = (png_bytep)realloc(o->buf, ncap);
     if (!nbuf)
+    {
+      o->oom = 1;
       png_error(png_ptr, "oom");
+    }
     o->buf = nbuf;
     o->cap = ncap;
   }
@@ -88,27 +86,6 @@ static int bpp_for_pf(int pf)
     return 4; /* not supported; just for size calc if ever needed */
   default:
     return 0;
-  }
-}
-
-/* The simplified-API encoder is fed PNG_FORMAT_RGBA, PNG_FORMAT_RGB or
-   PNG_FORMAT_GRAY; every other PixelFormat is repacked to RGBA first. */
-static int can_direct_png_format_for_pf(int pf, int *out_png_fmt)
-{
-  switch (pf)
-  {
-  case 0:
-    *out_png_fmt = PNG_FORMAT_RGB;
-    return 1; /* rgb  */
-  case 6:
-    *out_png_fmt = PNG_FORMAT_GRAY;
-    return 1; /* gray */
-  case 7:
-    *out_png_fmt = PNG_FORMAT_RGBA;
-    return 1; /* rgba */
-  default:
-    *out_png_fmt = PNG_FORMAT_RGBA;
-    return 0; /* others: go via RGBA + swizzle */
   }
 }
 
@@ -379,7 +356,7 @@ int32_t ik_png_get_info(
 {
   if (!png_bytes || len <= 0 || !out_w || !out_h)
   {
-    set_err(err, err_len, "invalid arguments");
+    ik_set_err(err, err_len, "invalid arguments");
     return -1;
   }
 
@@ -389,7 +366,7 @@ int32_t ik_png_get_info(
 
   if (!png_image_begin_read_from_memory(&image, png_bytes, (size_t)len))
   {
-    set_err(err, err_len, image.message[0] ? image.message : "png begin read failed");
+    ik_set_err(err, err_len, image.message[0] ? image.message : "png begin read failed");
     return -2;
   }
 
@@ -401,7 +378,7 @@ int32_t ik_png_get_info(
     return -6;
   *out_w = w;
   *out_h = h;
-  set_err(err, err_len, NULL);
+  ik_set_err(err, err_len, NULL);
   return 0;
 }
 
@@ -564,112 +541,279 @@ int32_t ik_png_decode_to_pixels(
 
 /* ================= encode ================= */
 
-int32_t ik_png_encode_from_pixels(
-    const uint8_t *pixels,
-    int32_t width,
-    int32_t pitch,
-    int32_t height,
-    int32_t pf,
-    uint8_t **out_png,
-    int64_t *out_len,
-    char *err, int32_t err_len)
+/* The pixels to encode: rows of `channels` 8-bit samples, `pitch` bytes apart. */
+struct Picture
 {
-  if (!pixels || width <= 0 || height <= 0 || !out_png || !out_len)
-  {
-    set_err(err, err_len, "invalid arguments");
-    return -1;
-  }
-  if (ik_check_dims(width, height, err, err_len))
-    return -6;
+  const uint8_t *pixels;
+  int width, height;
+  size_t pitch;
+  int channels;
+  int color_type;
+};
 
-  int direct_fmt = 0;
-  int png_fmt = PNG_FORMAT_RGBA;
-  int bpp = bpp_for_pf(pf);
-  if (bpp == 0 || pf == 11 /* CMYK */)
-  {
-    set_err(err, err_len, "pixel format not supported");
-    return -5;
-  }
-  direct_fmt = can_direct_png_format_for_pf(pf, &png_fmt);
+/* WriteOpts.strategy when libpng is left to pick one, as it did before the
+   strategy could be set: Z_FILTERED with row filters, the default without. */
+#define IK_STRATEGY_LIBPNG (-1)
 
-  png_image image;
-  memset(&image, 0, sizeof(image));
-  image.version = PNG_IMAGE_VERSION;
-  image.width = (png_uint_32)width;
-  image.height = (png_uint_32)height;
+struct WriteOpts
+{
+  int level;     /* zlib 0..9 */
+  int strategy;  /* zlib Z_* strategy, or IK_STRATEGY_LIBPNG */
+  int filters;   /* libpng PNG_FILTER_* mask */
+  int interlace; /* Adam7 */
+  int srgb;      /* write an sRGB chunk */
+};
 
-  const uint8_t *src_data = pixels;
-  int src_pitch = pitch;
-  uint8_t *tmp_rgba = NULL;
+/* libpng's own handlers print to stderr; these keep the message instead. */
+struct WriteErr
+{
+  char msg[96];
+};
 
-  if (direct_fmt)
-  {
-    image.format = png_fmt;
-  }
-  else
-  {
-    /* Convert to RGBA first. */
-    image.format = PNG_FORMAT_RGBA;
-    size_t sz = (size_t)width * height * 4;
-    tmp_rgba = (uint8_t *)malloc(sz);
-    if (!tmp_rgba)
-    {
-      set_err(err, err_len, "oom");
-      return -3;
-    }
+static void write_error_fn(png_structp png, png_const_charp msg)
+{
+  struct WriteErr *e = (struct WriteErr *)png_get_error_ptr(png);
+  if (e)
+    snprintf(e->msg, sizeof e->msg, "%s", msg ? msg : "libpng error");
+  png_longjmp(png, 1);
+}
 
-    const uint8_t *src_row = pixels;
-    for (int y = 0; y < height; ++y)
-    {
-      swizzle_to_rgba(src_row, tmp_rgba + (size_t)y * width * 4, pf, width);
-      src_row += (pitch > 0) ? pitch : (width * bpp);
-    }
+static void write_warning_fn(png_structp png, png_const_charp msg)
+{
+  (void)png;
+  (void)msg;
+}
 
-    src_data = tmp_rgba;
-    src_pitch = 0; /* tight */
-  }
-
-  /* Query size */
-  png_alloc_size_t required = 0;
-  int ok = png_image_write_to_memory(
-      &image, NULL, &required, 0,
-      src_data, (png_int_32)src_pitch, NULL);
-
-  if (!ok || required == 0)
-  {
-    set_err(err, err_len, image.message ? image.message : "png size query failed");
-    if (tmp_rgba)
-      free(tmp_rgba);
-    return -2;
-  }
-
-  uint8_t *mem = (uint8_t *)malloc((size_t)required);
-  if (!mem)
-  {
-    if (tmp_rgba)
-      free(tmp_rgba);
-    set_err(err, err_len, "oom");
+/* Writes `n` rows of `width` pixels as one PNG into `sink`.
+   Returns 0, -2 (out of memory), -3 or -4 (libpng could not start) or -5
+   (libpng error, message in `e`). */
+static int32_t write_rows(const uint8_t *const *rows, int n, int width,
+                          int color_type, const struct WriteOpts *o,
+                          struct MemW *sink, struct WriteErr *e)
+{
+  png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, e,
+                                            write_error_fn, write_warning_fn);
+  if (!png)
     return -3;
+  png_infop info = png_create_info_struct(png);
+  if (!info)
+  {
+    png_destroy_write_struct(&png, NULL);
+    return -4;
+  }
+  if (setjmp(png_jmpbuf(png)))
+  {
+    png_destroy_write_struct(&png, &info);
+    return sink->oom ? -2 : -5;
   }
 
-  png_alloc_size_t outsz = required;
-  ok = png_image_write_to_memory(
-      &image, mem, &outsz, 0,
-      src_data, (png_int_32)src_pitch, NULL);
+  png_set_write_fn(png, sink, mem_write_data, mem_flush);
+  png_set_IHDR(png, info, (png_uint_32)width, (png_uint_32)n, 8, color_type,
+               o->interlace ? PNG_INTERLACE_ADAM7 : PNG_INTERLACE_NONE,
+               PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+  if (o->srgb)
+    png_set_sRGB(png, info, PNG_sRGB_INTENT_PERCEPTUAL);
+  png_set_compression_level(png, o->level);
+  if (o->strategy != IK_STRATEGY_LIBPNG)
+    png_set_compression_strategy(png, o->strategy);
+  png_set_filter(png, PNG_FILTER_TYPE_BASE, o->filters);
 
-  if (tmp_rgba)
-    free(tmp_rgba);
+  png_write_info(png, info);
+  const int passes = png_set_interlace_handling(png); /* 1 unless Adam7 */
+  for (int p = 0; p < passes; ++p)
+    for (int i = 0; i < n; ++i)
+      png_write_row(png, rows[i]);
+  png_write_end(png, info);
+  png_destroy_write_struct(&png, &info);
+  return 0;
+}
 
-  if (!ok)
+/* --- automatic level and strategy --------------------------------------- */
+
+#define IK_AUTO_LEVEL 4      /* for a picture whose samples allow it */
+#define IK_SAFE_LEVEL 6      /* zlib's own default, where 4 would cost size */
+#define IK_AUTO_MIN_SIDE 128 /* smaller pictures are not sampled */
+
+/* zlib looks back 32 KB. With rows shorter than this that is over 32 rows,
+   far more than the samples for the strategy see. */
+#define IK_AUTO_LONG_ROW 1024
+
+/* What a PNG adds around the compressed rows: signature, IHDR, the IDAT
+   chunk's own 12 bytes, IEND. Taken off a sample's size, because on a narrow
+   sample it would hide the difference being measured. */
+#define IK_PNG_FRAMING 57
+
+/* Bytes of compressed rows in the PNG that `n` rows of `width` pixels make
+   at `level` with `strategy`, or 0 if it could not be written. Nothing is
+   stored. */
+static uint64_t sample_size(const uint8_t *const *rows, int n, int width,
+                            int color_type, const struct WriteOpts *o,
+                            int level, int strategy)
+{
+  struct MemW counter = {0};
+  struct WriteErr e;
+  struct WriteOpts s = *o;
+  counter.count_only = 1;
+  s.level = level;
+  s.strategy = strategy;
+  s.interlace = 0;
+  s.srgb = 0;
+  if (write_rows(rows, n, width, color_type, &s, &counter, &e) != 0)
+    return 0;
+  return counter.size > IK_PNG_FRAMING ? counter.size - IK_PNG_FRAMING : 1;
+}
+
+/* `runs` runs of `k` consecutive rows, one from the middle of each of `runs`
+   equal slices of the picture. Returns the number of rows. */
+static int sample_rows(const struct Picture *im, int runs, int k, const uint8_t **rows)
+{
+  int n = 0;
+  for (int b = 0; b < runs; ++b)
   {
-    free(mem);
-    set_err(err, err_len, image.message ? image.message : "png write failed");
+    const int y = (int)((int64_t)(im->height - k) * (2 * b + 1) / (2 * runs));
+    for (int r = 0; r < k; ++r)
+      rows[n++] = im->pixels + (size_t)(y + r) * im->pitch;
+  }
+  return n;
+}
+
+/* Fills in the zlib level and strategy the caller left open.
+ *
+ * The best settings depend on the picture. On photographs, Huffman-only or
+ * RLE coding of the filtered rows is both smaller and several times faster
+ * than deflate. On graphics deflate is far smaller, and on smooth shading
+ * level 4 in place of 6 can double the file. So parts of the picture are
+ * encoded with the real filters and coder, and the sizes of those samples
+ * decide:
+ *
+ *   1. Four pairs of rows at level 4. A sample under 1/64 of its raw size
+ *      means level 6: nothing here is worth more sampling.
+ *   2. If that sample is under a third of its raw size, deflate has a lot
+ *      to find and level 6 may find much more of it. Two runs of
+ *      consecutive rows show whether it does: level 4 stays unless it is
+ *      over 12 % larger there. Pairs of rows will not do for this, since
+ *      the gain comes from rows further up.
+ *   3. At level 4, more pairs of rows are tried with deflate and with RLE;
+ *      deflate stays unless RLE is no larger.
+ *   4. Pairs of rows cannot show repeats from further up the picture, which
+ *      deflate uses and RLE cannot. Narrow strips of consecutive rows can:
+ *      RLE more than 10 % larger there keeps deflate.
+ *   5. Huffman-only replaces RLE where it is no larger.
+ *
+ * Steps 3 to 5 are skipped, and deflate kept, for a picture that went
+ * through step 2 and has rows under IK_AUTO_LONG_ROW bytes. There deflate
+ * gains the most from rows far up, and the samples reach the least of them:
+ * they have rated RLE 9 % smaller on a picture where it came out 15 % larger.
+ *
+ * A picture under IK_AUTO_MIN_SIDE pixels on a side, or an interlaced one,
+ * is not sampled and gets level 6. A sample that cannot be written counts
+ * for the slower, safer choice.
+ */
+static void choose_compression(const struct Picture *im, struct WriteOpts *o,
+                               int auto_strategy)
+{
+  const int w = im->width, h = im->height;
+  const int ct = im->color_type;
+  const int base = auto_strategy ? Z_DEFAULT_STRATEGY : o->strategy;
+  const uint8_t *rows[64];   /* 32 pairs of rows */
+  const uint8_t *strip[128]; /* 4 strips of 32 rows */
+
+  o->level = IK_SAFE_LEVEL;
+  o->strategy = base;
+  if (base == Z_RLE || base == Z_HUFFMAN_ONLY)
+    return; /* these two ignore the level */
+  if (o->interlace || w < IK_AUTO_MIN_SIDE || h < IK_AUTO_MIN_SIDE)
+    return;
+
+  /* 1. Is there anything to decide? */
+  int n = sample_rows(im, 4, 2, rows);
+  const uint64_t raw = (uint64_t)n * ((uint64_t)w * (uint64_t)im->channels + 1);
+  const uint64_t pre = sample_size(rows, n, w, ct, o, IK_AUTO_LEVEL, base);
+  if (pre == 0 || pre * 64 <= raw)
+    return;
+
+  /* 2. Is level 4 affordable? */
+  const int compressible = pre * 3 <= raw;
+  if (compressible)
+  {
+    n = sample_rows(im, 2, clampi(h / 32, 4, 8), rows);
+    const uint64_t at4 = sample_size(rows, n, w, ct, o, IK_AUTO_LEVEL, base);
+    const uint64_t at6 = sample_size(rows, n, w, ct, o, IK_SAFE_LEVEL, base);
+    if (at4 == 0 || at6 == 0 || at4 * 100 > at6 * 112)
+      return;
+  }
+  o->level = IK_AUTO_LEVEL;
+  if (!auto_strategy)
+    return;
+  if (compressible && (int64_t)w * im->channels + 1 < IK_AUTO_LONG_ROW)
+    return;
+
+  /* 3. Deflate or RLE? */
+  n = sample_rows(im, clampi(h / 48, 8, 32), 2, rows);
+  const uint64_t dfl = sample_size(rows, n, w, ct, o, IK_AUTO_LEVEL, Z_DEFAULT_STRATEGY);
+  const uint64_t rle = sample_size(rows, n, w, ct, o, IK_AUTO_LEVEL, Z_RLE);
+  if (dfl == 0 || rle == 0 || rle > dfl)
+    return;
+
+  /* 4. Do repeats from rows further up pay? */
+  const int sw = w < 64 ? w : 64;
+  const int count = clampi(w / 256, 1, 4);
+  const int tall = clampi(h / 24, 4, 32);
+  int m = 0;
+  for (int i = 0; i < count; ++i)
+  {
+    /* spread across the width, and the other way down the height */
+    const int x = (int)((int64_t)(w - sw) * (2 * i + 1) / (2 * count));
+    const int y = (int)((int64_t)(h - tall) * (2 * (count - 1 - i) + 1) / (2 * count));
+    for (int r = 0; r < tall; ++r)
+      strip[m++] = im->pixels + (size_t)(y + r) * im->pitch + (size_t)x * (size_t)im->channels;
+  }
+  const uint64_t sd = sample_size(strip, m, sw, ct, o, IK_AUTO_LEVEL, Z_DEFAULT_STRATEGY);
+  const uint64_t sr = sample_size(strip, m, sw, ct, o, IK_AUTO_LEVEL, Z_RLE);
+  if (sd == 0 || sr == 0 || sr * 10 > sd * 11)
+    return;
+
+  /* 5. RLE, or Huffman-only if that is no larger. */
+  o->strategy = Z_RLE;
+  const uint64_t huf = sample_size(rows, n, w, ct, o, IK_AUTO_LEVEL, Z_HUFFMAN_ONLY);
+  if (huf != 0 && huf <= rle)
+    o->strategy = Z_HUFFMAN_ONLY;
+}
+
+/* Encodes `im`. With `auto_level` the level, and with `auto_strategy` too the
+   strategy, are chosen from the picture. On success *out_png is a malloc'ed
+   PNG of *out_len bytes. Return codes as write_rows. */
+static int32_t encode_picture(const struct Picture *im, struct WriteOpts o,
+                              int auto_level, int auto_strategy,
+                              uint8_t **out_png, int64_t *out_len,
+                              char *err, int32_t err_len)
+{
+  const uint8_t **rows = (const uint8_t **)malloc(sizeof(*rows) * (size_t)im->height);
+  if (!rows)
+  {
+    ik_set_err(err, err_len, "oom");
     return -2;
   }
+  for (int y = 0; y < im->height; ++y)
+    rows[y] = im->pixels + (size_t)y * im->pitch;
 
-  *out_png = mem;
-  *out_len = (int64_t)outsz;
-  set_err(err, err_len, NULL);
+  if (auto_level)
+    choose_compression(im, &o, auto_strategy);
+
+  struct MemW sink = {0};
+  struct WriteErr e = {{0}};
+  const int32_t rc = write_rows(rows, im->height, im->width, im->color_type, &o, &sink, &e);
+  free(rows);
+  if (rc != 0)
+  {
+    free(sink.buf);
+    ik_set_err(err, err_len, rc == -2 ? "oom" : (e.msg[0] ? e.msg : "libpng could not start"));
+    return rc;
+  }
+
+  *out_png = sink.buf;
+  *out_len = (int64_t)sink.size;
+  ik_set_err(err, err_len, NULL);
   return 0;
 }
 
@@ -688,7 +832,7 @@ int32_t ik_png_transform_simple(
 
   if (!in_png || in_len <= 0 || !out_png || !out_len)
   {
-    set_err(err, err_len, "invalid arguments");
+    ik_set_err(err, err_len, "invalid arguments");
     return -1;
   }
 
@@ -698,13 +842,13 @@ int32_t ik_png_transform_simple(
     uint8_t *buf = (uint8_t *)malloc((size_t)in_len);
     if (!buf)
     {
-      set_err(err, err_len, "oom");
+      ik_set_err(err, err_len, "oom");
       return -3;
     }
     memcpy(buf, in_png, (size_t)in_len);
     *out_png = buf;
     *out_len = in_len;
-    set_err(err, err_len, NULL);
+    ik_set_err(err, err_len, NULL);
     return 0;
   }
 
@@ -714,7 +858,7 @@ int32_t ik_png_transform_simple(
   image.version = PNG_IMAGE_VERSION;
   if (!png_image_begin_read_from_memory(&image, in_png, (size_t)in_len))
   {
-    set_err(err, err_len, image.message[0] ? image.message : "png begin read failed");
+    ik_set_err(err, err_len, image.message[0] ? image.message : "png begin read failed");
     return -2;
   }
   if (ik_check_dims((int)image.width, (int)image.height, err, err_len))
@@ -731,7 +875,7 @@ int32_t ik_png_transform_simple(
   if (!rgba)
   {
     png_image_free(&image);
-    set_err(err, err_len, "oom");
+    ik_set_err(err, err_len, "oom");
     return -3;
   }
 
@@ -740,7 +884,7 @@ int32_t ik_png_transform_simple(
   if (!ok)
   {
     free(rgba);
-    set_err(err, err_len, "png read failed");
+    ik_set_err(err, err_len, "png read failed");
     return -2;
   }
 
@@ -755,7 +899,7 @@ int32_t ik_png_transform_simple(
     h = nh;
     if (!rgba || w <= 0 || h <= 0)
     {
-      set_err(err, err_len, "empty crop");
+      ik_set_err(err, err_len, "empty crop");
       return -4;
     }
   }
@@ -778,7 +922,7 @@ int32_t ik_png_transform_simple(
     if (!tmp)
     {
       free(rgba);
-      set_err(err, err_len, "oom");
+      ik_set_err(err, err_len, "oom");
       return -3;
     }
     free(rgba);
@@ -791,7 +935,7 @@ int32_t ik_png_transform_simple(
     if (!tmp)
     {
       free(rgba);
-      set_err(err, err_len, "oom");
+      ik_set_err(err, err_len, "oom");
       return -3;
     }
     rotate180_rgba(tmp, tw, th);
@@ -805,7 +949,7 @@ int32_t ik_png_transform_simple(
     if (!tmp)
     {
       free(rgba);
-      set_err(err, err_len, "oom");
+      ik_set_err(err, err_len, "oom");
       return -3;
     }
     free(rgba);
@@ -821,7 +965,7 @@ int32_t ik_png_transform_simple(
     if (!tmp)
     {
       free(rgba);
-      set_err(err, err_len, "oom");
+      ik_set_err(err, err_len, "oom");
       return -3;
     }
     free(rgba);
@@ -839,19 +983,15 @@ int32_t ik_png_transform_simple(
     rgba_to_gray_inplace(rgba, w * h);
   }
 
-  /* 5) Encode from RGBA */
-  uint8_t *out_buf = NULL;
-  int64_t out_sz = 0;
-  int rc = ik_png_encode_from_pixels(
-      rgba, w, 0, h, /* pf= */ 7 /* RGBA */, &out_buf, &out_sz, err, err_len);
+  /* 5) Encode from RGBA, once, with the level and strategy chosen from the
+        picture. The sRGB chunk says what the decode above produced. */
+  const struct Picture im = {rgba, w, h, (size_t)w * 4, 4, PNG_COLOR_TYPE_RGB_ALPHA};
+  struct WriteOpts o = {0};
+  o.filters = PNG_ALL_FILTERS;
+  o.srgb = 1;
+  const int32_t rc = encode_picture(&im, o, 1, 1, out_png, out_len, err, err_len);
   free(rgba);
-  if (rc != 0)
-    return rc;
-
-  *out_png = out_buf;
-  *out_len = out_sz;
-  set_err(err, err_len, NULL);
-  return 0;
+  return rc;
 }
 
 /* map our PixelFormat enum (Dart side) to libpng color_type/channels */
@@ -894,25 +1034,57 @@ int32_t ik_png_encode_from_pixels_ex(
     const uint8_t *pixels,
     int32_t width, int32_t pitch, int32_t height,
     int32_t pf,
-    int32_t compression_level, /* 0..9 */
-    int32_t filter_mask,       /* e.g. PNG_ALL_FILTERS (0x1F) */
+    int32_t compression_level, /* 0..9, or IK_PNG_LEVEL_AUTO */
+    int32_t filter_mask,       /* libpng PNG_FILTER_* mask */
     int32_t interlace,         /* 0 or 1 */
+    int32_t strategy,          /* IK_PNG_STRATEGY_* */
     uint8_t **out_png, int64_t *out_len,
-    uint8_t *err, int32_t err_len)
+    uint8_t *err_bytes, int32_t err_len)
 {
+  char *err = (char *)err_bytes;
   if (!pixels || width <= 0 || height <= 0 || pitch <= 0 || !out_png || !out_len)
   {
-    set_err(err, err_len, "invalid arguments");
+    ik_set_err(err, err_len, "invalid arguments");
     return -1;
   }
-  if (ik_check_dims(width, height, (char *)err, err_len))
+  if (ik_check_dims(width, height, err, err_len))
     return -6;
 
   if (bpp_for_pf(pf) == 0 || pf == 11 /* CMYK */)
   {
-    set_err(err, err_len, "pixel format not supported");
+    ik_set_err(err, err_len, "pixel format not supported");
     return -1;
   }
+
+  struct WriteOpts o = {0};
+  const int auto_level = compression_level == IK_PNG_LEVEL_AUTO;
+  int auto_strategy = 0;
+  o.level = compression_level < 0 ? 0 : (compression_level > 9 ? 9 : compression_level);
+  o.filters = (int)filter_mask;
+  o.interlace = interlace != 0;
+  switch (strategy)
+  {
+  case IK_PNG_STRATEGY_AUTO:
+    auto_strategy = 1;
+    o.strategy = IK_STRATEGY_LIBPNG; /* what an explicit level gets */
+    break;
+  case IK_PNG_STRATEGY_DEFLATE:
+    o.strategy = Z_DEFAULT_STRATEGY;
+    break;
+  case IK_PNG_STRATEGY_FILTERED:
+    o.strategy = Z_FILTERED;
+    break;
+  case IK_PNG_STRATEGY_RLE:
+    o.strategy = Z_RLE;
+    break;
+  case IK_PNG_STRATEGY_HUFFMAN:
+    o.strategy = Z_HUFFMAN_ONLY;
+    break;
+  default:
+    ik_set_err(err, err_len, "invalid strategy");
+    return -1;
+  }
+
   int color_type = PNG_COLOR_TYPE_RGB;
   int channels = 3;
   pf_to_png(pf, &color_type, &channels);
@@ -927,7 +1099,7 @@ int32_t ik_png_encode_from_pixels_ex(
     {
       free(packed);
       free(row_rgba);
-      set_err(err, err_len, "oom");
+      ik_set_err(err, err_len, "oom");
       return -2;
     }
     for (int32_t y = 0; y < height; ++y)
@@ -953,85 +1125,11 @@ int32_t ik_png_encode_from_pixels_ex(
     pitch = width * channels;
   }
 
-  png_structp png_ptr = NULL;
-  png_infop info_ptr = NULL;
-  png_bytep *rows = NULL;
-  struct MemW sink = {0};
-  int32_t rc = 0;
-
-  /* rows point into input buffer, no copy */
-  rows = (png_bytep *)malloc(sizeof(png_bytep) * (size_t)height);
-  if (!rows)
-  {
-    set_err(err, err_len, "oom");
-    rc = -2;
-    goto done;
-  }
-  for (int32_t y = 0; y < height; ++y)
-  {
-    rows[y] = (png_bytep)(pixels + (size_t)y * (size_t)pitch);
-  }
-
-  png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
-  if (!png_ptr)
-  {
-    set_err(err, err_len, "png_create_write_struct failed");
-    rc = -3;
-    goto done;
-  }
-  info_ptr = png_create_info_struct(png_ptr);
-  if (!info_ptr)
-  {
-    set_err(err, err_len, "png_create_info_struct failed");
-    rc = -4;
-    goto done;
-  }
-
-  if (setjmp(png_jmpbuf(png_ptr)))
-  {
-    set_err(err, err_len, "libpng error");
-    rc = -5;
-    goto done;
-  }
-
-  png_set_write_fn(png_ptr, &sink, mem_write_data, mem_flush);
-
-  const int bit_depth = 8;
-  png_set_IHDR(png_ptr, info_ptr,
-               (png_uint_32)width, (png_uint_32)height,
-               bit_depth, color_type,
-               interlace ? PNG_INTERLACE_ADAM7 : PNG_INTERLACE_NONE,
-               PNG_COMPRESSION_TYPE_BASE,
-               PNG_FILTER_TYPE_BASE);
-
-  /* clamp compression level to 0..9 */
-  if (compression_level < 0)
-    compression_level = 0;
-  if (compression_level > 9)
-    compression_level = 9;
-  png_set_compression_level(png_ptr, compression_level);
-
-  /* filter mask */
-  png_set_filter(png_ptr, PNG_FILTER_TYPE_BASE, (int)filter_mask);
-
-  png_write_info(png_ptr, info_ptr);
-  png_write_image(png_ptr, rows);
-  png_write_end(png_ptr, info_ptr);
-
-  *out_len = (int64_t)sink.size;
-  *out_png = sink.buf; /* отдаём буфер наружу; освобождать через ik_png_free */
-  sink.buf = NULL;
-  sink.cap = sink.size = 0;
-  set_err(err, err_len, NULL);
-
-done:
+  /* rows point into the pixels, no copy */
+  const struct Picture im = {pixels, width, height, (size_t)pitch, channels, color_type};
+  const int32_t rc = encode_picture(&im, o, auto_level, auto_strategy,
+                                    out_png, out_len, err, err_len);
   free(packed);
-  if (rows)
-    free(rows);
-  if (sink.buf)
-    free(sink.buf);
-  if (png_ptr || info_ptr)
-    png_destroy_write_struct(&png_ptr, &info_ptr);
   return rc;
 }
 

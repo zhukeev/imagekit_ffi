@@ -11,7 +11,9 @@
 //
 // Notes specific to PNG:
 //   - `subsampling` is ignored (PNG is lossless RGB(A)/Gray). We keep the param for API parity.
-//   - `quality` is ignored (PNG is lossless). Use `compressionLevel` and `filters`.
+//   - `quality` is ignored (PNG is lossless). `compressionLevel`, `strategy` and
+//     `filters` trade encoding time against size; left alone, the first two are
+//     chosen from the picture.
 //   - `flags` are currently a no-op for PNG but kept for symmetry with JPEG.
 //   - All C `char*` error buffers are passed/owned by Dart; we read them as UTF-8.
 //   - Returned PNG buffers are copied into Dart and freed via `ik_png_free()`.
@@ -58,7 +60,37 @@ abstract final class PngFilters {
   static const int adaptive = none | sub | up | avg | paeth;
 }
 
+/// How zlib codes the filtered rows in [PngKit.encode]. Every strategy is
+/// lossless and gives a file any PNG reader opens; they differ in speed and
+/// size.
+enum PngStrategy {
+  /// zlib's default: repeats found anywhere in the last 32 KB, then Huffman
+  /// codes. The smallest on flat graphics, and the quickest files to decode.
+  deflate(1),
+
+  /// Deflate that skips short repeats, which filtered rows of a photograph
+  /// are full of. libpng's own default when rows are filtered. Differs from
+  /// [deflate] at levels 4–9 only.
+  filtered(2),
+
+  /// Runs of one byte and Huffman codes. Ignores the level.
+  rle(3),
+
+  /// Huffman codes only. Ignores the level. On photographs it is the fastest
+  /// and often the smallest as well.
+  huffman(4);
+
+  const PngStrategy(this.value);
+
+  /// The glue's `IK_PNG_STRATEGY_*` value.
+  final int value;
+}
+
 final class PngKit extends ImageCodec with FfiHelpers {
+  /// The glue's `IK_PNG_LEVEL_AUTO` and `IK_PNG_STRATEGY_AUTO`.
+  static const int _levelFromPicture = -1;
+  static const int _strategyNotGiven = 0;
+
   /// Size (bytes) of temporary native error buffers (includes trailing NUL).
   /// Increase if you see truncated messages.
   @override
@@ -164,16 +196,34 @@ final class PngKit extends ImageCodec with FfiHelpers {
 
   /// Encodes a raw pixel buffer to PNG bytes.
   ///
+  /// PNG is lossless, so its settings only trade encoding time against file
+  /// size. Left alone, the level and the strategy are chosen from the
+  /// picture: a few of its rows are compressed in several ways first, and
+  /// the sizes decide.
+  ///
   /// Parameters:
   /// - [pixelFormat]: one of the supported formats (e.g. RGBA, RGB).
   /// - [subsampling]: ignored (PNG does not subsample chroma).
   /// - [quality]: ignored (PNG is lossless).
-  /// - [compressionLevel]: zlib level 0..9. 6 (default) is zlib's usual
-  ///   balance; 1–3 encode several times faster for files about 10–20 %
-  ///   larger; 9 is very slow for a few percent smaller output.
+  /// - [compressionLevel]: zlib level 0..9. Left out, it is 4, or 6 where 4
+  ///   would cost over 12 % in size (smooth shading, text) and for a
+  ///   picture under 128 pixels on a side, which is not sampled. Given, it
+  ///   is used as it is: 9 is very slow for a few percent, 0 stores the rows
+  ///   uncompressed.
+  /// - [strategy]: how zlib codes the rows. Left out together with
+  ///   [compressionLevel], it is [PngStrategy.huffman] or [PngStrategy.rle]
+  ///   where the samples come out no larger than with deflate, as they do on
+  ///   photographs, and [PngStrategy.deflate] otherwise. Left out next to an
+  ///   explicit [compressionLevel], it is libpng's own default
+  ///   ([PngStrategy.filtered] when rows are filtered): the file is what
+  ///   libpng writes at that level when nothing else is set.
   /// - [filters]: a [PngFilters] mask; defaults to [PngFilters.adaptive].
   /// - [pitchBytes]: row stride in bytes; defaults to `width * bpp`.
   /// - [flags]: reserved for future use.
+  ///
+  /// A file coded with Huffman codes or RLE decodes 10–20 % slower than a
+  /// deflate one. For a file that is written once and read many times, pass
+  /// `strategy: PngStrategy.deflate`; the level is still chosen for you.
   ///
   /// Throws [ArgumentError] if the size is not positive or more than 2^28
   /// pixels, if [pitchBytes] is shorter than a row, or if [pixels] has fewer
@@ -189,10 +239,12 @@ final class PngKit extends ImageCodec with FfiHelpers {
     int quality = 90, // NO-OP for PNG (lossless)
     int flags = Flags.none,
     int? pitchBytes,
-    int compressionLevel = 6,
+    int? compressionLevel,
     int filters = PngFilters.adaptive,
+    PngStrategy? strategy,
   }) {
-    if (compressionLevel < 0 || compressionLevel > 9) {
+    if (compressionLevel != null &&
+        (compressionLevel < 0 || compressionLevel > 9)) {
       throw RangeError.range(compressionLevel, 0, 9, 'compressionLevel');
     }
     if (filters & ~PngFilters.adaptive != 0 || filters == 0) {
@@ -220,9 +272,10 @@ final class PngKit extends ImageCodec with FfiHelpers {
         pitch,
         height,
         pixelFormat.value,
-        compressionLevel,
+        compressionLevel ?? _levelFromPicture,
         filters,
         interlaceNone,
+        strategy?.value ?? _strategyNotGiven,
         outPtr,
         outLen,
         err,
@@ -242,6 +295,8 @@ final class PngKit extends ImageCodec with FfiHelpers {
 
   /// Applies simple pixel-domain transforms to a PNG and returns a new PNG.
   ///
+  /// The result is encoded as [encode] does with its default level and
+  /// strategy, and carries an sRGB chunk.
   /// Supported operations: rotate, flip (H/V), transpose, transverse, crop.
   /// [options] accepts the same bitmask as other codecs for API uniformity;
   /// only semantically relevant bits (e.g. `XformOptions.crop`) affect behavior.
