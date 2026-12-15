@@ -119,6 +119,10 @@ final class PngKit extends ImageCodec with FfiHelpers {
   /// Formats without alpha keep each pixel's colour and drop its alpha, as
   /// in the other codecs: a transparent PNG is not flattened onto a
   /// background. [PixelFormat.gray] is the BT.601 luma of the colour.
+  ///
+  /// The result is 8 bits per channel in sRGB. A file with a gAMA chunk is
+  /// converted; a 16-bit file that has neither gAMA nor sRGB is taken as
+  /// sRGB already.
   @override
   Uint8List decode(
     Uint8List pngBytes, {

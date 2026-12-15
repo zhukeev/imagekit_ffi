@@ -25,9 +25,10 @@ List<int> pngChunk(String type, List<int> data) {
   return [..._be32(data.length), ...body, ..._be32(_crc32(body))];
 }
 
-/// An 8-bit PNG of [colorType] built by hand, for files the encoder under
-/// test never writes. [samples] holds the bytes of each of the [w] × [h]
-/// pixels; [extra] goes between IHDR and IDAT (PLTE, tRNS).
+/// A PNG of [colorType] built by hand, for files the encoder under test
+/// never writes. [samples] holds the bytes of each of the [w] × [h] pixels
+/// (two per channel, high byte first, when [bitDepth] is 16); [extra] goes
+/// between IHDR and IDAT (PLTE, tRNS, gAMA).
 ///
 /// The header declares [declaredWidth] × [declaredHeight], which default to
 /// the real size. Anything else makes a header that promises more pixels
@@ -38,6 +39,7 @@ Uint8List pngFile(
   int colorType,
   List<List<int>> samples, {
   List<int> extra = const [],
+  int bitDepth = 8,
   int? declaredWidth,
   int? declaredHeight,
 }) {
@@ -52,7 +54,7 @@ Uint8List pngFile(
     ...pngChunk('IHDR', [
       ..._be32(declaredWidth ?? w),
       ..._be32(declaredHeight ?? h),
-      8,
+      bitDepth,
       colorType,
       0,
       0,

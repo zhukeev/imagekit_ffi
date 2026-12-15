@@ -407,6 +407,11 @@ int32_t ik_png_get_info(
 
 /* ================= decode ================= */
 
+/* A 16-bit file with no gAMA or sRGB chunk is read as sRGB, the way browsers
+ * and most decoders read it. libpng's default takes such samples as linear
+ * light and brightens the picture when it brings it down to 8 bits. */
+#define IK_PNG_READ_FLAGS PNG_IMAGE_FLAG_16BIT_sRGB
+
 /* How a layout comes out of libpng's simplified API.
  *
  * libpng reads straight into the caller's buffer wherever it would neither
@@ -495,6 +500,7 @@ int32_t ik_png_decode_to_pixels(
   png_uint_32 fmt = PNG_FORMAT_RGBA;
   const int plan = read_plan(out_pf, image.format, &fmt);
   image.format = fmt;
+  image.flags |= IK_PNG_READ_FLAGS;
 
   /* A background is never needed: no path below composites, so the output
    * buffer's old contents are never read. */
@@ -717,6 +723,7 @@ int32_t ik_png_transform_simple(
     return -6;
   }
   image.format = PNG_FORMAT_RGBA;
+  image.flags |= IK_PNG_READ_FLAGS;
 
   int w = (int)image.width, h = (int)image.height;
   size_t sz = (size_t)w * h * 4;
