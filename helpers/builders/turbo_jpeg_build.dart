@@ -36,10 +36,19 @@ final class TurboJpegBuild extends LibBuilder {
       sha256: defines.downloadSha256,
     );
 
+    // On Apple silicon the same libjpeg-turbo machine code runs 2-4 % faster
+    // or slower depending on where its functions start within a 64-byte cache
+    // line. Unaligned, that moves whenever the glue linked in front of the
+    // library changes size.
+    final alignFunctions =
+        input.config.code.targetOS == OS.macOS &&
+        input.config.code.targetArchitecture == Architecture.arm64;
+
     final built = await buildStaticForTarget(
       srcDir: srcDir,
       ws: ws,
       versionTag: defines.version,
+      extraDefs: [if (alignFunctions) '-DCMAKE_C_FLAGS=-falign-functions=64'],
       androidSdkRoot: defines.androidSdkRoot,
       androidNdkRoot: defines.androidNdkRoot,
       androidApiLevel: defines.androidApiLevel,
