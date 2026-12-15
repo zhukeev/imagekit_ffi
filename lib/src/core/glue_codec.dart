@@ -149,18 +149,14 @@ abstract base class GlueCodec extends ImageCodec with FfiHelpers {
     )
     call,
   ) {
-    if (width <= 0 || height <= 0) {
-      throw ArgumentError('Invalid dimensions $width×$height');
-    }
-    final pitch = pitchBytes ?? width * pixelFormat.bytesPerPixel;
-    final required = pitch * height;
-    if (pitch < width * pixelFormat.bytesPerPixel || pixels.length < required) {
-      throw ArgumentError(
-        'Pixel buffer too small: have=${pixels.length}, need=$required '
-        'for $width×$height, pitch=$pitch, bpp=${pixelFormat.bytesPerPixel}',
-      );
-    }
-    final inPtr = copyToNative(pixels, len: required);
+    final pitch = checkEncodeArgs(
+      pixels,
+      width,
+      height,
+      pixelFormat,
+      pitchBytes,
+    );
+    final inPtr = copyToNative(pixels, len: pitch * height);
     final outPtr = cstr.calloc<ffi.Pointer<ffi.Uint8>>();
     final outLen = cstr.calloc<ffi.Int64>();
     final err = allocBuf();

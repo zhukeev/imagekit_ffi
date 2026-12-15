@@ -188,16 +188,15 @@ final class WebpKit extends ImageCodec
       subsampling = Subsampling.y420;
     }
 
-    final pitch = pitchBytes ?? width * pixelFormat.bytesPerPixel;
-    final required = pitch * height;
-    if (pixels.length < required) {
-      throw ArgumentError(
-        'Pixel buffer too small: have=${pixels.length}, need=$required '
-        'for $width×$height, pitch=$pitch, bpp=${pixelFormat.bytesPerPixel}',
-      );
-    }
+    final pitch = checkEncodeArgs(
+      pixels,
+      width,
+      height,
+      pixelFormat,
+      pitchBytes,
+    );
 
-    final inPtr = copyToNative(pixels, len: required);
+    final inPtr = copyToNative(pixels, len: pitch * height);
     final outPtr = cstr.calloc<ffi.Pointer<ffi.Uint8>>();
     final outLen = cstr.calloc<ffi.Int64>();
     final err = allocBuf();

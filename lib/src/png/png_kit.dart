@@ -171,7 +171,9 @@ final class PngKit extends ImageCodec with FfiHelpers {
   /// - [pitchBytes]: row stride in bytes; defaults to `width * bpp`.
   /// - [flags]: reserved for future use.
   ///
-  /// Throws [ArgumentError] if the input pixel buffer is too small.
+  /// Throws [ArgumentError] if the size is not positive or more than 2^28
+  /// pixels, if [pitchBytes] is shorter than a row, or if [pixels] has fewer
+  /// than `pitchBytes * height` bytes.
   @override
   Uint8List encode(
     Uint8List pixels,
@@ -194,16 +196,15 @@ final class PngKit extends ImageCodec with FfiHelpers {
     }
     const int interlaceNone = 0; // non-interlaced
 
-    final pitch = pitchBytes ?? width * pixelFormat.bytesPerPixel;
-    final required = pitch * height;
-    if (pixels.length < required) {
-      throw ArgumentError(
-        'Pixel buffer too small: have=${pixels.length}, need=$required '
-        'for $width×$height, pitch=$pitch, bpp=${pixelFormat.bytesPerPixel}',
-      );
-    }
+    final pitch = checkEncodeArgs(
+      pixels,
+      width,
+      height,
+      pixelFormat,
+      pitchBytes,
+    );
 
-    final inPtr = copyToNative(pixels, len: required);
+    final inPtr = copyToNative(pixels, len: pitch * height);
     final outPtr = cstr.calloc<ffi.Pointer<ffi.Uint8>>();
     final outLen = cstr.calloc<ffi.Int64>();
     final err = allocBuf();

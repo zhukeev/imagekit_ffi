@@ -161,6 +161,10 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
   ///   `pitchBytes = (pitchBytes ?? width * pixelFormat.bytesPerPixel)`.
   /// - [quality] is clamped to 1..100.
   /// - Use [subsampling] to select output chroma format (e.g. 4:2:0 for smaller files).
+  ///
+  /// Throws [ArgumentError] if the size is not positive or more than 2^28
+  /// pixels, if [pitchBytes] is shorter than a row, or if [pixels] is too
+  /// short.
   @override
   Uint8List encode(
     Uint8List pixels,
@@ -176,16 +180,15 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       throw ArgumentError.value(quality, 'quality', 'Expected 1..100');
     }
 
-    final pitch = pitchBytes ?? width * pixelFormat.bytesPerPixel;
-    final required = pitch * height;
-    if (pixels.length < required) {
-      throw ArgumentError(
-        'Pixel buffer too small: have=${pixels.length}, need=$required '
-        'for $width×$height, pitch=$pitch, bpp=${pixelFormat.bytesPerPixel}',
-      );
-    }
+    final pitch = checkEncodeArgs(
+      pixels,
+      width,
+      height,
+      pixelFormat,
+      pitchBytes,
+    );
 
-    final inPtr = copyToNative(pixels, len: required);
+    final inPtr = copyToNative(pixels, len: pitch * height);
     final outPtr = cstr.calloc<ffi.Pointer<ffi.Uint8>>();
     final outLen = cstr.calloc<ffi.Int64>();
     final err = allocBuf();

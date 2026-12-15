@@ -124,6 +124,9 @@ abstract class ImageCodec {
   String versionString();
 
   /// Lightweight header parse (no pixel decode).
+  ///
+  /// Throws [ImageKitException] for an image of more than 2^28 pixels, as
+  /// [decode] and [transform] do: nothing is allocated for such a header.
   Header getHeader(Uint8List data);
 
   /// Decode into tightly packed [pixelFormat]. Returns `width*height*bpp` bytes.
@@ -134,6 +137,12 @@ abstract class ImageCodec {
   });
 
   /// Encode pixels → compressed bytes. If [pitchBytes] is null, assumes tight rows.
+  ///
+  /// [pixels] holds [height] rows, [pitchBytes] apart, of
+  /// `width * pixelFormat.bytesPerPixel` bytes each. Throws [ArgumentError]
+  /// if the size is not positive or more than 2^28 pixels, if [pitchBytes]
+  /// is shorter than a row, or if [pixels] has fewer than
+  /// `pitchBytes * height` bytes.
   Uint8List encode(
     Uint8List pixels,
     int width,

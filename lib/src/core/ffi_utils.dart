@@ -1,7 +1,8 @@
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 import 'package:ffi/ffi.dart' as cstr;
-import 'package:imagekit_ffi/src/core/imagekit_core.dart' show ImageCodec;
+import 'package:imagekit_ffi/src/core/imagekit_core.dart'
+    show ImageCodec, PixelFormat;
 
 /// Test hook: when set, [FfiHelpers.allocOut] fills each new output buffer
 /// with this byte instead of leaving it uninitialised, and puts guard bytes
@@ -31,6 +32,10 @@ int debugOutputOverruns = 0;
 /// fills no stray value can pass for the guard both times.
 const _guardLen = 64;
 
+/// The most pixels (width × height) a codec takes: 2^28, which is 1 GiB of
+/// RGBA. Mirrors `IK_MAX_PIXELS` in `native/common/ik_pixel.h`.
+const maxImagePixels = 1 << 28;
+
 mixin FfiHelpers on ImageCodec {
   ffi.Pointer<ffi.Uint8> allocBuf([int? cap]) =>
       cstr.calloc<ffi.Uint8>(cap ?? errCap);
@@ -46,6 +51,52 @@ mixin FfiHelpers on ImageCodec {
     final p = cstr.malloc<ffi.Uint8>(n);
     p.asTypedList(n).setRange(0, n, data);
     return p;
+  }
+
+  /// Checks the arguments of an encode call and returns the row pitch in
+  /// bytes: [pitchBytes], or a tightly packed row when that is null.
+  ///
+  /// A native encoder trusts these numbers. It reads [height] rows of
+  /// `width * bytesPerPixel` bytes, one pitch apart, out of a copy of
+  /// `pitch * height` bytes, so a pitch shorter than a row, or a buffer
+  /// shorter than that, has it read past the end of the copy.
+  int checkEncodeArgs(
+    Uint8List pixels,
+    int width,
+    int height,
+    PixelFormat pixelFormat,
+    int? pitchBytes,
+  ) {
+    if (width <= 0 || height <= 0) {
+      throw ArgumentError('Invalid dimensions $width×$height');
+    }
+    if (width > maxImagePixels ||
+        height > maxImagePixels ||
+        width * height > maxImagePixels) {
+      throw ArgumentError(
+        'Image too large: $width×$height is more than 2^28 pixels',
+      );
+    }
+    final rowBytes = width * pixelFormat.bytesPerPixel;
+    final pitch = pitchBytes ?? rowBytes;
+    if (pitch < rowBytes) {
+      throw ArgumentError(
+        'pitchBytes=$pitch is shorter than a row: $width pixels of '
+        '${pixelFormat.bytesPerPixel} bytes take $rowBytes',
+      );
+    }
+    // The native side takes it as a 32-bit int.
+    if (pitch > 0x7FFFFFFF) {
+      throw ArgumentError('pitchBytes=$pitch does not fit in 32 bits');
+    }
+    final required = pitch * height;
+    if (pixels.length < required) {
+      throw ArgumentError(
+        'Pixel buffer too small: have=${pixels.length}, need=$required '
+        'for $width×$height, pitch=$pitch, bpp=${pixelFormat.bytesPerPixel}',
+      );
+    }
+    return pitch;
   }
 
   /// Uninitialised native buffer for a decoder to fill. Hand it to

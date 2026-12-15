@@ -110,6 +110,52 @@ void codecConformance(
       _expectClose(out, rgba, tolerance);
     });
 
+    // An encoder reads `height` rows of `width * bpp` bytes, one pitch
+    // apart. Numbers that do not fit the buffer must stop in Dart: the
+    // native side would read past the end of its copy.
+    test('encode rejects a pitch shorter than a row', () {
+      for (final pitch in [w * 4 - 1, 1, 0, -w * 4]) {
+        expect(
+          () => codec.encode(rgba, w, h, pitchBytes: pitch),
+          throwsArgumentError,
+          reason: 'pitch $pitch',
+        );
+      }
+    });
+
+    test('encode rejects a size that is not positive', () {
+      for (final (bw, bh) in [(0, h), (w, 0), (-w, h), (w, -h), (-w, -h)]) {
+        expect(
+          () => codec.encode(rgba, bw, bh),
+          throwsArgumentError,
+          reason: '$bw×$bh',
+        );
+      }
+    });
+
+    test('encode rejects a buffer shorter than the image', () {
+      final short = Uint8List.sublistView(rgba, 0, w * h * 4 - 1);
+      expect(() => codec.encode(short, w, h), throwsArgumentError);
+      // One row fewer than a padded pitch needs.
+      expect(
+        () => codec.encode(rgba, w, h, pitchBytes: w * 4 + 4),
+        throwsArgumentError,
+      );
+    });
+
+    test('encode rejects more than 2^28 pixels', () {
+      expect(
+        () => codec.encode(rgba, 16385, 16384),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => '${e.message}',
+            'message',
+            contains('too large'),
+          ),
+        ),
+      );
+    });
+
     test('transform rot90 swaps dimensions', () {
       final rotated = codec.transform(
         codec.encode(rgba, w, h),
