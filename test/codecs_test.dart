@@ -1,4 +1,5 @@
 import 'dart:ffi' as ffi;
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -150,6 +151,32 @@ void main() {
     expect(webp.getHeader(encoded).width, w);
     // Must be bit-exact, alpha and RGB under transparent pixels included.
     expect(webp.decode(encoded), rgba);
+  });
+
+  test('webp s444 is exact at any quality', () {
+    // Noise, and 64 pixels or more on a side: below that libwebp skips the
+    // near-lossless pass that a quality under 100 used to switch on.
+    const n = 256;
+    final random = Random(7);
+    final noise = Uint8List.fromList(
+      List.generate(n * n * 4, (_) => random.nextInt(256)),
+    );
+    final webp = WebpKit();
+    for (final quality in [0, 50, 90, 100]) {
+      final encoded = webp.encode(
+        noise,
+        n,
+        n,
+        subsampling: Subsampling.s444,
+        quality: quality,
+      );
+      expect(webp.decode(encoded), noise, reason: 'quality $quality');
+    }
+    // Default quality.
+    expect(
+      webp.decode(webp.encode(noise, n, n, subsampling: Subsampling.s444)),
+      noise,
+    );
   });
 
   group('TurboJpeg.compressFromYuv420PlanesPtr', () {

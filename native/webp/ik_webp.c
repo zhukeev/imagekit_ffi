@@ -201,7 +201,7 @@ IK_EXPORT int32_t ik_webp_decode_to_pixels(const uint8_t *data, int32_t len,
 
 // ---------------- Encode helpers ---------------------------------------------
 
-// lossy: only 4:2:0; emulate 4:4:4 through lossless/near-lossless
+// lossy: only 4:2:0; 4:4:4 means lossless
 static int choose_lossless_for_subsampling(int subsampling)
 {
   // Dart Subsampling enum values:
@@ -295,18 +295,19 @@ IK_EXPORT int32_t ik_webp_encode_from_pixels_ex(const uint8_t *pixels,
   const int want_lossless = choose_lossless_for_subsampling(subsampling);
   if (want_lossless)
   {
+    // Exact, whatever `quality` says: near_lossless keeps its default of 100
+    // (off). Anything lower lets libwebp alter the pixels of an image that
+    // is 64 pixels or more on a side.
     cfg.lossless = 1;
     cfg.exact = 1; // keep RGB under fully transparent pixels
-    // If quality < 100, expose near-lossless to approximate 4:4:4 with fidelity control.
-    if (quality >= 0 && quality <= 100)
-      cfg.near_lossless = quality;
   }
   else
   {
+    // use_sharp_yuv is not set: it only acts on an ARGB picture, and the
+    // import below has already converted a lossy one to YUV 4:2:0.
     cfg.lossless = 0;
     cfg.quality = (float)quality; // 0..100
     cfg.method = 4;
-    cfg.use_sharp_yuv = 1; // best 420 resampling
   }
 
   WebPPicture pic;

@@ -11,7 +11,7 @@
 //
 // Notes:
 //   - Lossy WebP only supports chroma subsampling 4:2:0. We coerce s422 to s420.
-//   - To emulate 4:4:4 (no subsampling), we switch to lossless/near-lossless.
+//   - 4:4:4 (no subsampling) means lossless.
 //   - `flags` currently unused but kept for API symmetry.
 //   - Returned buffers are copied into Dart and freed via `ik_webp_free()`.
 //
@@ -168,6 +168,12 @@ final class WebpKit extends ImageCodec
     }
   }
 
+  /// Encodes pixels to WebP.
+  ///
+  /// [subsampling] picks the mode. [Subsampling.s444] is lossless: decoding
+  /// gives back exactly the pixels that went in, alpha and the colour under
+  /// transparent pixels included, and [quality] is ignored. Anything else is
+  /// lossy 4:2:0 at [quality] 0–100.
   @override
   Uint8List encode(
     Uint8List pixels,
@@ -208,7 +214,7 @@ final class WebpKit extends ImageCodec
         pitch,
         height,
         pixelFormat.value,
-        subsampling.value, // s444 => lossless/near-lossless in C-shim
+        subsampling.value, // s444 => lossless in the C glue
         quality,
         outPtr,
         outLen,

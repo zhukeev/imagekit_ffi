@@ -23,7 +23,7 @@ Encode and decode **JPEG**, **PNG**, **WebP**, **GIF**, **AVIF**, **JPEG XL**, *
 - **WebP (libwebp + sharpyuv):**
   - Read header
   - Decode → RGB(A)/BGR(A)/GRAY
-  - Encode lossy/lossless; optional “near-lossless” when approximating 4:4:4
+  - Encode lossy (4:2:0) or lossless (`Subsampling.s444`)
   - Pixel-domain transforms (rotate/flip/crop) with re-encode
 
 - **GIF (giflib):** decode (disposal and transparency composited) and encode, including animation. Exact palette for ≤ 256 colours, median-cut quantisation otherwise.
@@ -103,7 +103,7 @@ final wHeader = webp.getHeader(webpBytes);
 final webpOut = webp.encode(
   rgba, width, height,
   pixelFormat: PixelFormat.rgba,
-  subsampling: Subsampling.y420, // treated as 4:2:0 (lossy) or 4:4:4 via lossless/near-lossless
+  subsampling: Subsampling.y420, // lossy 4:2:0; Subsampling.s444 is lossless and ignores quality
   quality: 90,
 );
 ```
@@ -375,7 +375,6 @@ hooks:
 - Measure on your own images with `dart run benchmark/codec_benchmark.dart path/to/image.png`.
 - Prefer JPEG YUV420 planar APIs for camera pipelines.
 - Tune JPEG `flags` (`fastDct`/`accurateDct`) to match your quality/speed needs.
-- For WebP, `use_sharp_yuv` is enabled in the plugin for better chroma quality.
 
 ---
 
