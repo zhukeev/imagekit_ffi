@@ -1,6 +1,7 @@
 #include "turbo_jpeg.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <turbojpeg.h>
 
@@ -442,6 +443,300 @@ int32_t tjx_compress_from_yuv_planes(
       (const unsigned char **)planes,
       width, strides, height, subsamp,
       out_jpeg, &jpegSize, quality, flags);
+  if (rc != 0)
+  {
+    set_err(err, err_len, last_err((tjhandle)enc));
+    return -2;
+  }
+  *out_len = (int64_t)jpegSize;
+  set_err(err, err_len, NULL);
+  return 0;
+}
+
+/* ---------- JPEG <-> tightly packed I420 ---------- */
+
+/*
+ * TurboJPEG's planar YUV layout is not plain I420:
+ *   - the luma plane is padded to a whole number of chroma samples in each
+ *     direction, so a 5x5 4:2:0 image has a 6x6 Y plane;
+ *   - decompression keeps the JPEG's own subsampling, so a 4:4:4 file has
+ *     full-size chroma planes and a grayscale file has none.
+ * A caller that sizes its planes as I420 (Y: w x h, U and V: ceil(w/2) x
+ * ceil(h/2)) is overrun by tjDecompressToYUVPlanes() and over-read by
+ * tjCompressFromYUVPlanes() whenever the size is odd or the subsampling is
+ * not 4:2:0.
+ *
+ * The two functions below speak exactly that I420 layout and translate,
+ * going through a temporary plane only when the layouts differ.
+ */
+
+/* Resolves the I420 strides (0 = tightly packed). Returns 0 if one of them
+ * is smaller than its plane. */
+static int i420_strides(
+    int32_t width,
+    int32_t stride_y, int32_t stride_u, int32_t stride_v,
+    int *sy, int *su, int *sv)
+{
+  const int cw = width / 2 + (width & 1);
+  *sy = stride_y != 0 ? stride_y : width;
+  *su = stride_u != 0 ? stride_u : cw;
+  *sv = stride_v != 0 ? stride_v : cw;
+  return *sy >= width && *su >= cw && *sv >= cw;
+}
+
+static uint8_t *alloc_plane(int w, int h)
+{
+  if (w <= 0 || h <= 0)
+    return NULL;
+  const uint64_t n = (uint64_t)w * (uint64_t)h;
+  if (n > (uint64_t)SIZE_MAX)
+    return NULL;
+  return (uint8_t *)malloc((size_t)n);
+}
+
+/*
+ * Resamples one chroma plane of sw x sh samples, subsampled hs x vs relative
+ * to luma (each 1, 2 or 4), to 4:2:0: cw x ch samples at dst_stride.
+ *
+ * An output sample covers a 2x2 block of luma. The source samples under that
+ * block are averaged; where the source is coarser than 4:2:0 in a direction
+ * (4:1:1, 4:4:1) its sample is repeated instead.
+ */
+static void chroma_to_420(
+    const uint8_t *src, int sw, int sh, int hs, int vs,
+    uint8_t *dst, int dst_stride, int cw, int ch)
+{
+  for (int j = 0; j < ch; ++j)
+  {
+    int y0 = vs == 1 ? 2 * j : (vs == 2 ? j : j / 2);
+    int y1 = vs == 1 ? y0 + 1 : y0;
+    if (y0 > sh - 1)
+      y0 = sh - 1;
+    if (y1 > sh - 1)
+      y1 = sh - 1; /* odd height: the last row stands alone */
+    const uint8_t *a = src + (size_t)y0 * (size_t)sw;
+    const uint8_t *b = src + (size_t)y1 * (size_t)sw;
+    uint8_t *d = dst + (size_t)j * (size_t)dst_stride;
+
+    if (hs == 1)
+    {
+      int pairs = sw / 2;
+      if (pairs > cw)
+        pairs = cw;
+      for (int i = 0; i < pairs; ++i)
+        d[i] = (uint8_t)((a[2 * i] + a[2 * i + 1] + b[2 * i] + b[2 * i + 1] + 2) >> 2);
+      for (int i = pairs; i < cw; ++i) /* odd width: the last column stands alone */
+        d[i] = (uint8_t)((a[sw - 1] + b[sw - 1] + 1) >> 1);
+    }
+    else if (hs == 2) /* already half width: only rows to average */
+    {
+      const int n = sw < cw ? sw : cw;
+      for (int i = 0; i < n; ++i)
+        d[i] = (uint8_t)((a[i] + b[i] + 1) >> 1);
+      for (int i = n; i < cw; ++i)
+        d[i] = d[n - 1];
+    }
+    else /* quarter width: each source sample fills two */
+    {
+      const int n = sw < cw / 2 ? sw : cw / 2;
+      for (int i = 0; i < n; ++i)
+        d[2 * i] = d[2 * i + 1] = (uint8_t)((a[i] + b[i] + 1) >> 1);
+      for (int i = 2 * n; i < cw; ++i) /* odd count: one more from the last sample */
+      {
+        const int x = i / 2 < sw ? i / 2 : sw - 1;
+        d[i] = (uint8_t)((a[x] + b[x] + 1) >> 1);
+      }
+    }
+  }
+}
+
+int32_t tjx_decompress_to_i420(
+    void *dec, const uint8_t *jpg, int32_t len,
+    uint8_t *y, int32_t stride_y,
+    uint8_t *u, int32_t stride_u,
+    uint8_t *v, int32_t stride_v,
+    int32_t width, int32_t height,
+    int32_t flags,
+    char *err, int32_t err_len)
+{
+  if (!dec || !jpg || len <= 0 || !y || !u || !v || width <= 0 || height <= 0)
+  {
+    set_err(err, err_len, "invalid arguments");
+    return -1;
+  }
+
+  int w = 0, h = 0, subsamp = 0, cs = 0;
+  if (tjDecompressHeader3((tjhandle)dec, jpg, (unsigned long)len, &w, &h, &subsamp, &cs) != 0)
+  {
+    set_err(err, err_len, last_err((tjhandle)dec));
+    return -2;
+  }
+  /* The caller sized its planes from these dimensions. */
+  if (w != width || h != height)
+  {
+    set_err(err, err_len, "output size does not match the JPEG header");
+    return -3;
+  }
+  if (cs != TJCS_YCbCr && cs != TJCS_GRAY)
+  {
+    set_err(err, err_len, "only YCbCr and grayscale JPEGs can be decoded to YUV planes");
+    return -4;
+  }
+
+  int sy, su, sv;
+  if (!i420_strides(w, stride_y, stride_u, stride_v, &sy, &su, &sv))
+  {
+    set_err(err, err_len, "stride smaller than the plane width");
+    return -1;
+  }
+  const int cw = w / 2 + (w & 1), ch = h / 2 + (h & 1);
+
+  /* Plane sizes as TurboJPEG will write them. */
+  const int gray = subsamp == TJSAMP_GRAY;
+  const int lw = tjPlaneWidth(0, w, subsamp), lh = tjPlaneHeight(0, h, subsamp);
+  const int pw = gray ? 0 : tjPlaneWidth(1, w, subsamp);
+  const int ph = gray ? 0 : tjPlaneHeight(1, h, subsamp);
+  if (lw < w || lh < h || (!gray && (pw <= 0 || ph <= 0)))
+  {
+    set_err(err, err_len, "unsupported chroma subsampling");
+    return -4;
+  }
+
+  const int direct_y = lw == w && lh == h;
+  const int direct_c = subsamp == TJSAMP_420; /* then pw == cw and ph == ch */
+  uint8_t *ty = NULL, *tu = NULL, *tv = NULL;
+  int32_t rc = 0;
+
+  if (!direct_y)
+    ty = alloc_plane(lw, lh);
+  if (!gray && !direct_c)
+  {
+    tu = alloc_plane(pw, ph);
+    tv = alloc_plane(pw, ph);
+  }
+  if ((!direct_y && !ty) || (!gray && !direct_c && (!tu || !tv)))
+  {
+    set_err(err, err_len, "out of memory");
+    rc = -5;
+    goto done;
+  }
+
+  {
+    unsigned char *planes[3] = {
+        direct_y ? y : ty,
+        gray ? NULL : (direct_c ? u : tu),
+        gray ? NULL : (direct_c ? v : tv)};
+    int strides[3] = {
+        direct_y ? sy : lw,
+        direct_c ? su : pw,
+        direct_c ? sv : pw};
+    if (tjDecompressToYUVPlanes(
+            (tjhandle)dec, jpg, (unsigned long)len,
+            planes, w, strides, h, flags) != 0)
+    {
+      set_err(err, err_len, last_err((tjhandle)dec));
+      rc = -2;
+      goto done;
+    }
+  }
+
+  if (!direct_y) /* drop the padding column and rows */
+  {
+    for (int r = 0; r < h; ++r)
+      memcpy(y + (size_t)r * (size_t)sy, ty + (size_t)r * (size_t)lw, (size_t)w);
+  }
+  if (gray) /* no chroma in the file: neutral */
+  {
+    for (int r = 0; r < ch; ++r)
+    {
+      memset(u + (size_t)r * (size_t)su, 128, (size_t)cw);
+      memset(v + (size_t)r * (size_t)sv, 128, (size_t)cw);
+    }
+  }
+  else if (!direct_c)
+  {
+    const int hs = tjMCUWidth[subsamp] / 8, vs = tjMCUHeight[subsamp] / 8;
+    chroma_to_420(tu, pw, ph, hs, vs, u, su, cw, ch);
+    chroma_to_420(tv, pw, ph, hs, vs, v, sv, cw, ch);
+  }
+  set_err(err, err_len, NULL);
+
+done:
+  free(ty);
+  free(tu);
+  free(tv);
+  return rc;
+}
+
+int32_t tjx_compress_from_i420(
+    void *enc,
+    const uint8_t *y, int32_t stride_y,
+    const uint8_t *u, int32_t stride_u,
+    const uint8_t *v, int32_t stride_v,
+    int32_t width, int32_t height,
+    uint8_t **out_jpeg, int64_t *out_len,
+    int32_t quality, int32_t flags,
+    char *err, int32_t err_len)
+{
+  if (!enc || !y || !u || !v || width <= 0 || height <= 0 || !out_jpeg || !out_len)
+  {
+    set_err(err, err_len, "invalid arguments");
+    return -1;
+  }
+  int sy, su, sv;
+  if (!i420_strides(width, stride_y, stride_u, stride_v, &sy, &su, &sv))
+  {
+    set_err(err, err_len, "stride smaller than the plane width");
+    return -1;
+  }
+  if (quality < 1)
+    quality = 1;
+  if (quality > 100)
+    quality = 100;
+
+  /* TurboJPEG reads a luma plane padded to even dimensions. */
+  const int lw = tjPlaneWidth(0, width, TJSAMP_420);
+  const int lh = tjPlaneHeight(0, height, TJSAMP_420);
+  if (lw < width || lh < height)
+  {
+    set_err(err, err_len, "image too large");
+    return -1;
+  }
+
+  const uint8_t *luma = y;
+  int luma_stride = sy;
+  uint8_t *padded = NULL;
+  if (lw != width || lh != height)
+  {
+    padded = alloc_plane(lw, lh);
+    if (!padded)
+    {
+      set_err(err, err_len, "out of memory");
+      return -5;
+    }
+    /* Repeat the last column and row, as libjpeg does to fill out a block. */
+    for (int r = 0; r < height; ++r)
+    {
+      uint8_t *d = padded + (size_t)r * (size_t)lw;
+      memcpy(d, y + (size_t)r * (size_t)sy, (size_t)width);
+      if (lw > width)
+        d[width] = d[width - 1];
+    }
+    if (lh > height)
+      memcpy(padded + (size_t)height * (size_t)lw,
+             padded + (size_t)(height - 1) * (size_t)lw, (size_t)lw);
+    luma = padded;
+    luma_stride = lw;
+  }
+
+  unsigned long jpegSize = 0;
+  const unsigned char *planes[3] = {luma, u, v};
+  int strides[3] = {luma_stride, su, sv};
+  int rc = tjCompressFromYUVPlanes(
+      (tjhandle)enc, planes,
+      width, strides, height, TJSAMP_420,
+      out_jpeg, &jpegSize, quality, flags);
+  free(padded);
   if (rc != 0)
   {
     set_err(err, err_len, last_err((tjhandle)enc));

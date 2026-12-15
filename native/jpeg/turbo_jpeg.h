@@ -191,7 +191,37 @@ extern "C"
       int32_t flags,
       char *err, int32_t err_len);
 
-  /* ===== Encode/Decode using explicit Y, U, V planes ===== */
+  /* ===== JPEG <-> tightly packed I420 =====
+   * Y is width x height, U and V are ceil(width/2) x ceil(height/2). A stride
+   * of 0 means tightly packed; otherwise it must be at least the plane width.
+   *
+   * tjx_decompress_to_i420 accepts any YCbCr or grayscale JPEG: other chroma
+   * subsamplings are converted to 4:2:0 and grayscale gets neutral chroma.
+   * width/height must be the JPEG's own size (see tjx_decompress_header3). */
+  TJ_FFI_EXPORT int32_t tjx_decompress_to_i420(
+      void *dec,
+      const uint8_t *jpg, int32_t len,
+      uint8_t *y, int32_t stride_y,
+      uint8_t *u, int32_t stride_u,
+      uint8_t *v, int32_t stride_v,
+      int32_t width, int32_t height,
+      int32_t flags,
+      char *err, int32_t err_len);
+
+  TJ_FFI_EXPORT int32_t tjx_compress_from_i420(
+      void *enc,
+      const uint8_t *y, int32_t stride_y,
+      const uint8_t *u, int32_t stride_u,
+      const uint8_t *v, int32_t stride_v,
+      int32_t width, int32_t height,
+      uint8_t **out_jpeg, int64_t *out_len,
+      int32_t quality, int32_t flags,
+      char *err, int32_t err_len);
+
+  /* ===== Encode/Decode using explicit Y, U, V planes =====
+   * Thin wrappers: the planes use TurboJPEG's own layout (luma padded to the
+   * subsampling factor, the JPEG's subsampling on decode), so size them with
+   * tjPlaneSizeYUV(). For plain I420 use the tjx_*_i420 functions above. */
   TJ_FFI_EXPORT int32_t tjx_decompress_to_yuv_planes(
       void *dec,
       const uint8_t *jpg, int32_t len,

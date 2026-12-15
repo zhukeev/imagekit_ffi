@@ -159,7 +159,8 @@ Pitch/stride defaults to “tight”; pass custom pitch to encoders if needed.
 ## JPEG YUV420 Helpers
 
 ```dart
-// Decode JPEG → planar Y, U, V
+// Decode JPEG → planar Y, U, V: tightly packed 4:2:0, whatever subsampling
+// the JPEG itself uses (grayscale gets neutral chroma).
 final planes = tj.decodeToYuv420(jpegBytes);
 
 // Encode JPEG from YUV420 planes

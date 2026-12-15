@@ -123,7 +123,7 @@ external int _tjx_compress_from_rgb(
   int errLen,
 );
 
-// JPEG -> YUV planes
+// JPEG -> tightly packed I420 (any subsampling, any size)
 @ffi.Native<
   ffi.Int32 Function(
     ffi.Pointer<ffi.Void>,
@@ -141,8 +141,8 @@ external int _tjx_compress_from_rgb(
     ffi.Pointer<ffi.Uint8>,
     ffi.Int32,
   )
->(symbol: 'tjx_decompress_to_yuv_planes')
-external int _tjx_decompress_to_yuv_planes(
+>(symbol: 'tjx_decompress_to_i420')
+external int _tjx_decompress_to_i420(
   ffi.Pointer<ffi.Void> dec,
   ffi.Pointer<ffi.Uint8> jpg,
   int len,
@@ -159,7 +159,7 @@ external int _tjx_decompress_to_yuv_planes(
   int errLen,
 );
 
-// YUV planes -> JPEG
+// Tightly packed I420 -> JPEG
 @ffi.Native<
   ffi.Int32 Function(
     ffi.Pointer<ffi.Void>,
@@ -170,8 +170,7 @@ external int _tjx_decompress_to_yuv_planes(
     ffi.Pointer<ffi.Uint8>,
     ffi.Int32, // v, strideV
     ffi.Int32,
-    ffi.Int32,
-    ffi.Int32, // width, height, subsamp
+    ffi.Int32, // width, height
     ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
     ffi.Pointer<ffi.Int64>,
     ffi.Int32,
@@ -179,8 +178,8 @@ external int _tjx_decompress_to_yuv_planes(
     ffi.Pointer<ffi.Uint8>,
     ffi.Int32,
   )
->(symbol: 'tjx_compress_from_yuv_planes')
-external int _tjx_compress_from_yuv_planes(
+>(symbol: 'tjx_compress_from_i420')
+external int _tjx_compress_from_i420(
   ffi.Pointer<ffi.Void> enc,
   ffi.Pointer<ffi.Uint8> y,
   int strideY,
@@ -190,7 +189,6 @@ external int _tjx_compress_from_yuv_planes(
   int strideV,
   int width,
   int height,
-  int subsamp,
   ffi.Pointer<ffi.Pointer<ffi.Uint8>> outJpeg,
   ffi.Pointer<ffi.Int64> outLen,
   int quality,

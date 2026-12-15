@@ -3,6 +3,34 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart' as cstr;
 import 'package:imagekit_ffi/src/core/imagekit_core.dart' show ImageCodec;
 
+/// Test hook: when set, [FfiHelpers.allocOut] fills each new output buffer
+/// with this byte instead of leaving it uninitialised, and puts guard bytes
+/// after it.
+///
+/// A decoder must write every byte of its output and nothing beyond it. Both
+/// mistakes are normally silent:
+///
+/// * A byte it skips reaches the caller as stale heap memory, and usually
+///   nobody notices, because fresh memory tends to be zero. Decoding the same
+///   input under two different fill values exposes it: the results must be
+///   identical.
+/// * A write past the end corrupts the heap. Under this hook it lands on the
+///   guard bytes, and [FfiHelpers.adoptMalloced] counts it in
+///   [debugOutputOverruns].
+///
+/// The shared conformance tests check both for every codec. Set it only
+/// around whole decode calls, and leave it `null` outside tests.
+int? debugOutputFill;
+
+/// How many output buffers were found written past their end while
+/// [debugOutputFill] was set.
+int debugOutputOverruns = 0;
+
+/// Guard bytes that follow an output buffer while [debugOutputFill] is set.
+/// They hold the complement of the fill, so that under two complementary
+/// fills no stray value can pass for the guard both times.
+const _guardLen = 64;
+
 mixin FfiHelpers on ImageCodec {
   ffi.Pointer<ffi.Uint8> allocBuf([int? cap]) =>
       cstr.calloc<ffi.Uint8>(cap ?? errCap);
@@ -22,12 +50,29 @@ mixin FfiHelpers on ImageCodec {
 
   /// Uninitialised native buffer for a decoder to fill. Hand it to
   /// [adoptMalloced] on success, or release it with [freeAll] on failure.
-  ffi.Pointer<ffi.Uint8> allocOut(int len) => cstr.malloc<ffi.Uint8>(len);
+  ///
+  /// The decoder must overwrite all [len] bytes and none after them: whatever
+  /// it skips reaches the caller as stale heap memory (see [debugOutputFill]).
+  ffi.Pointer<ffi.Uint8> allocOut(int len) {
+    final fill = debugOutputFill;
+    if (fill == null) return cstr.malloc<ffi.Uint8>(len);
+    final p = cstr.malloc<ffi.Uint8>(len + _guardLen);
+    p.asTypedList(len + _guardLen)
+      ..fillRange(0, len, fill & 0xFF)
+      ..fillRange(len, len + _guardLen, ~fill & 0xFF);
+    return p;
+  }
 
-  /// Returns [p] (from [allocOut]) as a list without copying; the memory is
-  /// freed when the list is garbage collected.
-  Uint8List adoptMalloced(ffi.Pointer<ffi.Uint8> p, int len) =>
-      p.asTypedList(len, finalizer: cstr.malloc.nativeFree);
+  /// Returns [p] (from [allocOut] with the same [len]) as a list without
+  /// copying; the memory is freed when the list is garbage collected.
+  Uint8List adoptMalloced(ffi.Pointer<ffi.Uint8> p, int len) {
+    final fill = debugOutputFill;
+    if (fill != null) {
+      final guard = (p + len).asTypedList(_guardLen);
+      if (guard.any((b) => b != ~fill & 0xFF)) debugOutputOverruns++;
+    }
+    return p.asTypedList(len, finalizer: cstr.malloc.nativeFree);
+  }
 
   /// Returns a buffer allocated by a native encoder as a list without
   /// copying; [free] (the codec's own free function) runs when the list is

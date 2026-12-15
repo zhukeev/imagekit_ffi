@@ -48,6 +48,20 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
 
   /// Header of a JPEG already in native memory (no extra copy).
   Header _header(ffi.Pointer<ffi.Uint8> jpg, int len) {
+    final raw = _rawHeader(jpg, len);
+    return Header(
+      width: raw.width,
+      height: raw.height,
+      subsampling: Subsampling.values[raw.subsamp],
+      colorspace: raw.colorspace,
+    );
+  }
+
+  /// Header fields as TurboJPEG reports them (`TJSAMP_*`, `TJCS_*`).
+  ({int width, int height, int subsamp, int colorspace}) _rawHeader(
+    ffi.Pointer<ffi.Uint8> jpg,
+    int len,
+  ) {
     final w = cstr.calloc<ffi.Int32>();
     final h = cstr.calloc<ffi.Int32>();
     final ss = cstr.calloc<ffi.Int32>();
@@ -74,10 +88,10 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       if (rc != 0) {
         throw TurboJpegException(rc, readCString(err));
       }
-      return Header(
+      return (
         width: w.value,
         height: h.value,
-        subsampling: Subsampling.values[ss.value],
+        subsamp: ss.value,
         colorspace: cs.value,
       );
     } finally {
@@ -365,16 +379,32 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
 
   /// JPEG → planar **YUV420** (Y, U, V planes).
   ///
-  /// The returned planes are tightly packed with strides computed by [yuv420Strides].
+  /// The returned planes are tightly packed, with the sizes given by
+  /// [yuv420PlaneSizes] and the strides given by [yuv420Strides]: `y` is
+  /// `width × height`, `u` and `v` are
+  /// `((width + 1) ~/ 2) × ((height + 1) ~/ 2)`.
+  ///
+  /// The result is 4:2:0 whatever the JPEG itself uses: other chroma
+  /// subsamplings (4:4:4, 4:2:2, …) are converted, and a grayscale JPEG gets
+  /// neutral chroma (128). CMYK and RGB-encoded JPEGs are rejected.
   ({Uint8List y, Uint8List u, Uint8List v}) decodeToYuv420(
     Uint8List jpegBytes, {
     int flags = Flags.fastDct,
   }) {
-    final h = getHeader(jpegBytes);
-    final (yStride, uStride, vStride) = yuv420Strides(h.width);
-    final (ySize, uSize, vSize) = yuv420PlaneSizes(h.width, h.height);
-
     final jpg = copyToNative(jpegBytes);
+    final int width, height;
+    try {
+      // Not _header: only the size is needed, in any subsampling.
+      final raw = _rawHeader(jpg, jpegBytes.length);
+      width = raw.width;
+      height = raw.height;
+    } catch (_) {
+      freeAll([jpg]);
+      rethrow;
+    }
+    final (yStride, uStride, vStride) = yuv420Strides(width);
+    final (ySize, uSize, vSize) = yuv420PlaneSizes(width, height);
+
     var y = allocOut(ySize);
     var u = allocOut(uSize);
     var v = allocOut(vSize);
@@ -388,7 +418,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     }
 
     try {
-      final rc = _tjx_decompress_to_yuv_planes(
+      final rc = _tjx_decompress_to_i420(
         dec,
         jpg,
         jpegBytes.length,
@@ -398,8 +428,8 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
         uStride,
         v,
         vStride,
-        h.width,
-        h.height,
+        width,
+        height,
         flags,
         err,
         errCap,
@@ -548,7 +578,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     }
 
     try {
-      final rc = _tjx_compress_from_yuv_planes(
+      final rc = _tjx_compress_from_i420(
         enc,
         yP,
         yStride,
@@ -558,7 +588,6 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
         vStride,
         width,
         height,
-        Subsampling.y420.value,
         outPtr,
         outLen,
         quality,
