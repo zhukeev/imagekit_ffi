@@ -13,12 +13,14 @@ const _logTag = 'gif';
 /// giflib's library sources (its tools and tests are not built). giflib has
 /// no CMake build, and these few files compile anywhere, so they go straight
 /// into the glue library with CBuilder.
+///
+/// `gif_font.c` (text drawing, which nothing here calls) is left out: it uses
+/// `strtok_r`, which MSVC's C library does not have.
 const _giflibSources = [
   'dgif_lib.c',
   'egif_lib.c',
   'gifalloc.c',
   'gif_err.c',
-  'gif_font.c',
   'gif_hash.c',
   'openbsd-reallocarray.c',
   'quantize.c',
