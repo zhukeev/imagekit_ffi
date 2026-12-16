@@ -24,6 +24,8 @@ jobs:
         run: dart format --output=none --set-exit-if-changed lib test helpers hook example benchmark tool
       - name: Analyze
         run: dart analyze --fatal-infos
+      - name: Ready-made libraries match the sources
+        run: dart run tool/native_digest.dart --check
       - name: Pub score (pana)
         run: |
           dart pub global activate pana
@@ -70,6 +72,48 @@ jobs:
         run: dart test
       - name: Run example
         run: dart run example/main.dart
+
+  # An app that depends on a read-only copy of the package, as on a user's
+  # machine. Without CMake and Ninja the build has to use the ready-made
+  # libraries, or, in a version without them, stop with a message that says
+  # what to install. With `prebuilt: false` everything is built from source.
+  consumer:
+    name: App (${{ matrix.os }}, ${{ matrix.variant }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        variant: [no build tools, from source]
+        include:
+          # Visual Studio brings its own CMake and Ninja, so there is no
+          # machine without them to check; the copy goes to another drive
+          # than the checkout, as the pub cache can be.
+          - { os: windows-latest, variant: from source, work: 'C:\imagekit_consumer' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake clang
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Install build tools (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ninja -y
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: dart pub get
+      - name: Check
+        shell: bash
+        run: >-
+          dart run tool/consumer_check.dart
+          ${{ matrix.variant == 'no build tools' && '--no-tools' || '--source' }}
+          ${{ matrix.work && format('--work "{0}"', matrix.work) || '' }}
 
   ops-harness:
     name: Pixel operations under sanitizers
