@@ -6,6 +6,7 @@ import 'package:ffi/ffi.dart' as cstr;
 import '../ops/ops.dart';
 import 'ffi_utils.dart';
 import 'imagekit_core.dart';
+import 'native_codec.dart';
 
 /// Crop, rotate/flip and gray conversion on tightly packed RGBA pixels.
 ///
@@ -79,6 +80,83 @@ import 'imagekit_core.dart';
       }
     }
 
+    final done = _turn(buf, w, h, op, options);
+    buf = ffi.nullptr; // _turn took it over
+    return (
+      pixels: adoptOutput(done.pixels, done.width * done.height * 4),
+      width: done.width,
+      height: done.height,
+    );
+  } finally {
+    if (buf != ffi.nullptr) cstr.malloc.free(buf);
+  }
+}
+
+/// [transformRgba] for RGBA pixels that are already in native memory, as a
+/// codec's `transform` has them between its decode and its encode.
+///
+/// Takes [picture] over: its buffer is returned, replaced by a new one or,
+/// when this throws, freed.
+NativePicture transformNativeRgba(
+  NativePicture picture, {
+  TransformOp op = TransformOp.none,
+  int options = XformOptions.none,
+  int cropX = 0,
+  int cropY = 0,
+  int cropW = 0,
+  int cropH = 0,
+}) {
+  var (:pixels, :width, :height) = picture;
+  try {
+    if (options & XformOptions.crop != 0 && cropW > 0 && cropH > 0) {
+      if (cropX < 0 ||
+          cropY < 0 ||
+          cropX + cropW > width ||
+          cropY + cropH > height) {
+        throw ArgumentError(
+          'Crop $cropW×$cropH at ($cropX,$cropY) is outside $width×$height',
+        );
+      }
+      final cut = allocOutput(cropW * cropH * 4);
+      final rc = opsCrop(
+        pixels,
+        width,
+        height,
+        0,
+        4,
+        cropX,
+        cropY,
+        cropW,
+        cropH,
+        cut,
+        0,
+      );
+      checkOutputGuard(pixels, width * height * 4);
+      cstr.malloc.free(pixels);
+      pixels = cut;
+      (width, height) = (cropW, cropH);
+      _check(rc, 'crop');
+    }
+    final buf = pixels;
+    pixels = ffi.nullptr; // _turn takes it over
+    return _turn(buf, width, height, op, options);
+  } finally {
+    if (pixels != ffi.nullptr) cstr.malloc.free(pixels);
+  }
+}
+
+/// Applies [op], then [XformOptions.gray] if set in [options], to the
+/// [w] × [h] RGBA pixels at [buf]. Takes [buf] over, as
+/// [transformNativeRgba] does.
+NativePicture _turn(
+  ffi.Pointer<ffi.Uint8> buf,
+  int w,
+  int h,
+  TransformOp op,
+  int options,
+) {
+  final len = w * h * 4;
+  try {
     final swapsSides = switch (op) {
       TransformOp.transpose ||
       TransformOp.transverse ||
@@ -102,9 +180,9 @@ import 'imagekit_core.dart';
       _check(opsDesaturate(buf, w, h, 0, PixelFormat.rgba.value), 'gray');
     }
 
-    final pixels = adoptOutput(buf, len);
+    final result = (pixels: buf, width: w, height: h);
     buf = ffi.nullptr;
-    return (pixels: pixels, width: w, height: h);
+    return result;
   } finally {
     if (buf != ffi.nullptr) cstr.malloc.free(buf);
   }

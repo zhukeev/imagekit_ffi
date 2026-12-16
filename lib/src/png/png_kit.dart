@@ -35,6 +35,8 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart' as cstr;
 import 'package:imagekit_ffi/src/core/ffi_utils.dart';
 import 'package:imagekit_ffi/src/core/imagekit_core.dart';
+import 'package:imagekit_ffi/src/core/native_codec.dart';
+import 'package:meta/meta.dart';
 
 part 'bindings.dart';
 
@@ -86,7 +88,7 @@ enum PngStrategy {
   final int value;
 }
 
-final class PngKit extends ImageCodec with FfiHelpers {
+final class PngKit extends ImageCodec with FfiHelpers implements NativeCodec {
   /// The glue's `IK_PNG_LEVEL_AUTO` and `IK_PNG_STRATEGY_AUTO`.
   static const int _levelFromPicture = -1;
   static const int _strategyNotGiven = 0;
@@ -162,21 +164,40 @@ final class PngKit extends ImageCodec with FfiHelpers {
     int flags = Flags.none, // kept for symmetry, ignored
   }) {
     final png = copyToNative(pngBytes);
-    final Header header;
     try {
-      header = _header(png, pngBytes.length);
-    } catch (_) {
-      freeAll([png]);
-      rethrow;
-    }
-    final outLen = header.width * header.height * pixelFormat.bytesPerPixel;
-    var out = allocOut(outLen);
-    final err = allocBuf();
-
-    try {
-      final rc = _ik_png_decode_to_pixels(
+      final picture = decodeNative(
         png,
         pngBytes.length,
+        pixelFormat: pixelFormat,
+      );
+      return adoptMalloced(
+        picture.pixels,
+        picture.width * picture.height * pixelFormat.bytesPerPixel,
+      );
+    } finally {
+      freeAll([png]);
+    }
+  }
+
+  @override
+  @internal
+  NativePicture decodeNative(
+    ffi.Pointer<ffi.Uint8> data,
+    int length, {
+    required PixelFormat pixelFormat,
+    int? flags,
+    int minWidth = 0,
+    int minHeight = 0,
+  }) {
+    final header = _header(data, length);
+    final out = allocOut(
+      header.width * header.height * pixelFormat.bytesPerPixel,
+    );
+    final err = allocBuf();
+    try {
+      final rc = _ik_png_decode_to_pixels(
+        data,
+        length,
         out,
         0, // tight pitch
         header.width,
@@ -186,11 +207,12 @@ final class PngKit extends ImageCodec with FfiHelpers {
         errCap,
       );
       if (rc != 0) throw PngException(rc, readCString(err));
-      final result = adoptMalloced(out, outLen);
-      out = ffi.nullptr; // now owned by `result`
-      return result;
+      return (pixels: out, width: header.width, height: header.height);
+    } catch (_) {
+      freeAll([out]);
+      rethrow;
     } finally {
-      freeAll([png, out, err]);
+      freeAll([err]);
     }
   }
 
@@ -250,8 +272,6 @@ final class PngKit extends ImageCodec with FfiHelpers {
     if (filters & ~PngFilters.adaptive != 0 || filters == 0) {
       throw ArgumentError.value(filters, 'filters', 'Use PngFilters bits');
     }
-    const int interlaceNone = 0; // non-interlaced
-
     final pitch = checkEncodeArgs(
       pixels,
       width,
@@ -261,13 +281,64 @@ final class PngKit extends ImageCodec with FfiHelpers {
     );
 
     final inPtr = copyToNative(pixels, len: pitch * height);
+    try {
+      return _encode(
+        inPtr,
+        width,
+        height,
+        pixelFormat,
+        pitch,
+        compressionLevel,
+        filters,
+        strategy,
+      );
+    } finally {
+      freeAll([inPtr]);
+    }
+  }
+
+  /// Encodes as [encode] does with its level, strategy and filters left
+  /// alone.
+  @override
+  @internal
+  Uint8List encodeNative(
+    ffi.Pointer<ffi.Uint8> pixels,
+    int width,
+    int height, {
+    required PixelFormat pixelFormat,
+    required int pitchBytes,
+    Subsampling? subsampling,
+    int? quality,
+    int? flags,
+  }) => _encode(
+    pixels,
+    width,
+    height,
+    pixelFormat,
+    pitchBytes,
+    null,
+    PngFilters.adaptive,
+    null,
+  );
+
+  Uint8List _encode(
+    ffi.Pointer<ffi.Uint8> pixels,
+    int width,
+    int height,
+    PixelFormat pixelFormat,
+    int pitch,
+    int? compressionLevel,
+    int filters,
+    PngStrategy? strategy,
+  ) {
+    const int interlaceNone = 0; // non-interlaced
     final outPtr = cstr.calloc<ffi.Pointer<ffi.Uint8>>();
     final outLen = cstr.calloc<ffi.Int64>();
     final err = allocBuf();
 
     try {
       final rc = _ik_png_encode_from_pixels_ex(
-        inPtr,
+        pixels,
         width,
         pitch,
         height,
@@ -289,7 +360,7 @@ final class PngKit extends ImageCodec with FfiHelpers {
       }
       return adoptNative(nativeBuf, outLen.value, _ikPngFreeFinalizer);
     } finally {
-      freeAll([inPtr, outPtr, outLen, err]);
+      freeAll([outPtr, outLen, err]);
     }
   }
 

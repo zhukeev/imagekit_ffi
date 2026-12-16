@@ -3,6 +3,7 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart' as cstr;
+import 'package:meta/meta.dart';
 
 import '../core/animation.dart';
 import '../core/animation_ffi.dart';
@@ -165,28 +166,24 @@ final class JxlCodec extends GlueCodec
   ffi.Pointer<ffi.NativeFinalizerFunction> get nativeFree => _jxlFree;
 
   @override
-  Uint8List encode(
-    Uint8List pixels,
+  @internal
+  Uint8List encodeNative(
+    NativeBytes pixels,
     int width,
     int height, {
-    PixelFormat pixelFormat = PixelFormat.rgba,
-    Subsampling subsampling = Subsampling.s444,
-    int quality = 90,
-    int flags = Flags.none,
-    int? pitchBytes,
-  }) => encodeWith(
-    pixels,
-    width,
-    height,
-    pixelFormat,
-    pitchBytes,
-    (px, stride, out, outLen, err) => _ik_jxl_encode(
-      px,
+    required PixelFormat pixelFormat,
+    required int pitchBytes,
+    Subsampling? subsampling,
+    int? quality,
+    int? flags,
+  }) => runEncoder(
+    (out, outLen, err) => _ik_jxl_encode(
+      pixels,
       width,
       height,
-      stride,
+      pitchBytes,
       pixelFormat.value,
-      quality,
+      quality ?? 90,
       effort,
       threads,
       out,

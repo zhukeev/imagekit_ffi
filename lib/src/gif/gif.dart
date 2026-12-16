@@ -2,6 +2,8 @@
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import '../core/animation.dart';
 import '../core/animation_ffi.dart';
 import '../core/glue_codec.dart';
@@ -100,26 +102,22 @@ final class GifCodec extends GlueCodec
   ffi.Pointer<ffi.NativeFinalizerFunction> get nativeFree => _gifFree;
 
   @override
-  Uint8List encode(
-    Uint8List pixels,
+  @internal
+  Uint8List encodeNative(
+    NativeBytes pixels,
     int width,
     int height, {
-    PixelFormat pixelFormat = PixelFormat.rgba,
-    Subsampling subsampling = Subsampling.s444,
-    int quality = 90,
-    int flags = Flags.none,
-    int? pitchBytes,
-  }) => encodeWith(
-    pixels,
-    width,
-    height,
-    pixelFormat,
-    pitchBytes,
-    (px, stride, out, outLen, err) => _ik_gif_encode(
-      px,
+    required PixelFormat pixelFormat,
+    required int pitchBytes,
+    Subsampling? subsampling,
+    int? quality,
+    int? flags,
+  }) => runEncoder(
+    (out, outLen, err) => _ik_gif_encode(
+      pixels,
       width,
       height,
-      stride,
+      pitchBytes,
       pixelFormat.value,
       out,
       outLen,

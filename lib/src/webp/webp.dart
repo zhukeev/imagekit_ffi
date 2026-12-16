@@ -24,6 +24,8 @@ import 'package:imagekit_ffi/src/core/animation.dart';
 import 'package:imagekit_ffi/src/core/animation_ffi.dart';
 import 'package:imagekit_ffi/src/core/ffi_utils.dart';
 import 'package:imagekit_ffi/src/core/imagekit_core.dart';
+import 'package:imagekit_ffi/src/core/native_codec.dart';
+import 'package:meta/meta.dart';
 
 part 'bindings.dart';
 
@@ -34,7 +36,7 @@ part 'bindings.dart';
 /// [transform]; decoding has none.
 final class WebpKit extends ImageCodec
     with FfiHelpers, AnimationFfi
-    implements AnimatedCodec {
+    implements AnimatedCodec, NativeCodec {
   /// The glue's `IK_WEBP_LOSSLESS_BY_SUBSAMPLING`.
   static const int _losslessBySubsampling = -1;
 
@@ -188,21 +190,34 @@ final class WebpKit extends ImageCodec
     int flags = 0,
   }) {
     final inp = copyToNative(bytes);
-    final Header hdr;
     try {
-      hdr = _header(inp, bytes.length);
-    } catch (_) {
+      final picture = decodeNative(inp, bytes.length, pixelFormat: pixelFormat);
+      return adoptMalloced(
+        picture.pixels,
+        picture.width * picture.height * pixelFormat.bytesPerPixel,
+      );
+    } finally {
       freeAll([inp]);
-      rethrow;
     }
-    final outLen = hdr.width * hdr.height * pixelFormat.bytesPerPixel;
-    var out = allocOut(outLen);
-    final err = allocBuf();
+  }
 
+  @override
+  @internal
+  NativePicture decodeNative(
+    ffi.Pointer<ffi.Uint8> data,
+    int length, {
+    required PixelFormat pixelFormat,
+    int? flags,
+    int minWidth = 0,
+    int minHeight = 0,
+  }) {
+    final hdr = _header(data, length);
+    final out = allocOut(hdr.width * hdr.height * pixelFormat.bytesPerPixel);
+    final err = allocBuf();
     try {
       final rc = _ik_webp_decode_to_pixels(
-        inp,
-        bytes.length,
+        data,
+        length,
         out,
         0, // tight pitch
         hdr.width,
@@ -212,11 +227,12 @@ final class WebpKit extends ImageCodec
         errCap,
       );
       if (rc != 0) throw ImageKitException(rc, readCString(err));
-      final result = adoptMalloced(out, outLen);
-      out = ffi.nullptr; // now owned by `result`
-      return result;
+      return (pixels: out, width: hdr.width, height: hdr.height);
+    } catch (_) {
+      freeAll([out]);
+      rethrow;
     } finally {
-      freeAll([inp, out, err]);
+      freeAll([err]);
     }
   }
 
@@ -252,18 +268,49 @@ final class WebpKit extends ImageCodec
     );
 
     final inPtr = copyToNative(pixels, len: pitch * height);
+    try {
+      return encodeNative(
+        inPtr,
+        width,
+        height,
+        pixelFormat: pixelFormat,
+        pitchBytes: pitch,
+        subsampling: subsampling,
+        quality: quality,
+      );
+    } finally {
+      freeAll([inPtr]);
+    }
+  }
+
+  @override
+  @internal
+  Uint8List encodeNative(
+    ffi.Pointer<ffi.Uint8> pixels,
+    int width,
+    int height, {
+    required PixelFormat pixelFormat,
+    required int pitchBytes,
+    Subsampling? subsampling,
+    int? quality,
+    int? flags,
+  }) {
+    quality ??= 90;
+    if (quality < 0 || quality > 100) {
+      throw ArgumentError.value(quality, 'quality', 'Expected 0..100');
+    }
     final outPtr = cstr.calloc<ffi.Pointer<ffi.Uint8>>();
     final outLen = cstr.calloc<ffi.Int64>();
     final err = allocBuf();
 
     try {
       final rc = _ik_webp_encode_from_pixels_ex(
-        inPtr,
+        pixels,
         width,
-        pitch,
+        pitchBytes,
         height,
         pixelFormat.value,
-        subsampling.value,
+        (subsampling ?? Subsampling.y420).value,
         quality,
         switch (lossless) {
           null => _losslessBySubsampling,
@@ -286,7 +333,7 @@ final class WebpKit extends ImageCodec
       }
       return adoptNative(nativeBuf, outLen.value, _ikWebpFreeFinalizer);
     } finally {
-      freeAll([inPtr, outPtr, outLen, err]);
+      freeAll([outPtr, outLen, err]);
     }
   }
 

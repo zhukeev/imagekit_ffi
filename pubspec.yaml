@@ -10,6 +10,7 @@ environment:
 dependencies:
   ffi: ^2.1.0
   logging: ^1.2.0
+  meta: ^1.16.0
   hooks: ^2.2.0
   code_assets: ^2.2.0
   archive: ^4.0.7

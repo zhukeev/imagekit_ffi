@@ -53,11 +53,70 @@ ffi.Pointer<ffi.Uint8> allocOutput(int len) {
 /// Under [debugOutputFill], counts [p] (from [allocOutput] with the same
 /// [len]) in [debugOutputOverruns] when something was written past its end.
 /// Call it once native code is done with the buffer.
-void checkOutputGuard(ffi.Pointer<ffi.Uint8> p, int len) {
-  final fill = debugOutputFill;
+void checkOutputGuard(ffi.Pointer<ffi.Uint8> p, int len) =>
+    checkOutputGuardOf(p, len, debugOutputFill);
+
+/// [checkOutputGuard] for a buffer that outlives the call that allocated it:
+/// [fill] is the value [debugOutputFill] had at that moment (`null` when the
+/// hook was off, and then the buffer has no guard bytes to look at).
+void checkOutputGuardOf(ffi.Pointer<ffi.Uint8> p, int len, int? fill) {
   if (fill == null) return;
   final guard = (p + len).asTypedList(_guardLen);
   if (guard.any((b) => b != ~fill & 0xFF)) debugOutputOverruns++;
+}
+
+/// Frees [p] (from [allocOutput] with the same [len]) once native code is
+/// done with it, after the check of [checkOutputGuard].
+void freeOutput(ffi.Pointer<ffi.Uint8> p, int len) {
+  checkOutputGuard(p, len);
+  cstr.malloc.free(p);
+}
+
+/// Checks the description of a pixel buffer of [length] bytes and returns
+/// the row pitch in bytes: [pitchBytes], or a tightly packed row when that
+/// is null.
+///
+/// Native code trusts these numbers. It reads [height] rows of
+/// `width * bytesPerPixel` bytes, one pitch apart, out of `pitch * height`
+/// bytes, so a pitch shorter than a row, or a buffer shorter than that, has
+/// it read past the end.
+int checkPixelArgs(
+  int length,
+  int width,
+  int height,
+  PixelFormat pixelFormat,
+  int? pitchBytes,
+) {
+  if (width <= 0 || height <= 0) {
+    throw ArgumentError('Invalid dimensions $width×$height');
+  }
+  if (width > maxImagePixels ||
+      height > maxImagePixels ||
+      width * height > maxImagePixels) {
+    throw ArgumentError(
+      'Image too large: $width×$height is more than 2^28 pixels',
+    );
+  }
+  final rowBytes = width * pixelFormat.bytesPerPixel;
+  final pitch = pitchBytes ?? rowBytes;
+  if (pitch < rowBytes) {
+    throw ArgumentError(
+      'pitchBytes=$pitch is shorter than a row: $width pixels of '
+      '${pixelFormat.bytesPerPixel} bytes take $rowBytes',
+    );
+  }
+  // The native side takes it as a 32-bit int.
+  if (pitch > 0x7FFFFFFF) {
+    throw ArgumentError('pitchBytes=$pitch does not fit in 32 bits');
+  }
+  final required = pitch * height;
+  if (length < required) {
+    throw ArgumentError(
+      'Pixel buffer too small: have=$length, need=$required '
+      'for $width×$height, pitch=$pitch, bpp=${pixelFormat.bytesPerPixel}',
+    );
+  }
+  return pitch;
 }
 
 /// Returns [p] (from [allocOutput] with the same [len]) as a list without
@@ -85,50 +144,14 @@ mixin FfiHelpers on ImageCodec {
   }
 
   /// Checks the arguments of an encode call and returns the row pitch in
-  /// bytes: [pitchBytes], or a tightly packed row when that is null.
-  ///
-  /// A native encoder trusts these numbers. It reads [height] rows of
-  /// `width * bytesPerPixel` bytes, one pitch apart, out of a copy of
-  /// `pitch * height` bytes, so a pitch shorter than a row, or a buffer
-  /// shorter than that, has it read past the end of the copy.
+  /// bytes: see [checkPixelArgs].
   int checkEncodeArgs(
     Uint8List pixels,
     int width,
     int height,
     PixelFormat pixelFormat,
     int? pitchBytes,
-  ) {
-    if (width <= 0 || height <= 0) {
-      throw ArgumentError('Invalid dimensions $width×$height');
-    }
-    if (width > maxImagePixels ||
-        height > maxImagePixels ||
-        width * height > maxImagePixels) {
-      throw ArgumentError(
-        'Image too large: $width×$height is more than 2^28 pixels',
-      );
-    }
-    final rowBytes = width * pixelFormat.bytesPerPixel;
-    final pitch = pitchBytes ?? rowBytes;
-    if (pitch < rowBytes) {
-      throw ArgumentError(
-        'pitchBytes=$pitch is shorter than a row: $width pixels of '
-        '${pixelFormat.bytesPerPixel} bytes take $rowBytes',
-      );
-    }
-    // The native side takes it as a 32-bit int.
-    if (pitch > 0x7FFFFFFF) {
-      throw ArgumentError('pitchBytes=$pitch does not fit in 32 bits');
-    }
-    final required = pitch * height;
-    if (pixels.length < required) {
-      throw ArgumentError(
-        'Pixel buffer too small: have=${pixels.length}, need=$required '
-        'for $width×$height, pitch=$pitch, bpp=${pixelFormat.bytesPerPixel}',
-      );
-    }
-    return pitch;
-  }
+  ) => checkPixelArgs(pixels.length, width, height, pixelFormat, pitchBytes);
 
   /// Uninitialised native buffer for a decoder to fill: see [allocOutput].
   /// Hand it to [adoptMalloced] on success, or release it with [freeAll] on
