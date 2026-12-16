@@ -132,6 +132,11 @@ final class NativeImage implements ffi.Finalizable {
   /// the tag. Encoding writes no tag, so a picture that is not turned here
   /// comes out lying on its side.
   ///
+  /// The other formats are as their decoders leave them. A JPEG XL is always
+  /// turned by its decoder. A TIFF is mirrored or turned upside down as its
+  /// tag says, but not turned by a quarter. The `irot` and `imir` properties
+  /// of an AVIF are not applied.
+  ///
   /// [minWidth] and [minHeight] say how small a picture is enough, for when
   /// it is going to be shrunk anyway. A JPEG is then decoded at 1/2, 1/4 or
   /// 1/8 of its size, the smallest of them that is still at least that wide

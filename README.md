@@ -1,13 +1,18 @@
 # imagekit_ffi
 
-High-performance image codecs for Flutter/Dart via Native Assets + FFI.  
-Encode and decode **JPEG**, **PNG**, **WebP**, **GIF**, **AVIF**, **JPEG XL**, **TIFF**, **BMP** and **QOI**, with animation for WebP, GIF, AVIF and JPEG XL. All native libraries are built from pinned sources. Works on Android, iOS, macOS, Windows, and Linux.
+High-performance image codecs and manipulations for Flutter/Dart via Native Assets + FFI.  
+Encode and decode **JPEG**, **PNG**, **WebP**, **GIF**, **AVIF**, **JPEG XL**, **TIFF**, **BMP** and **QOI**, with animation for WebP, GIF, AVIF and JPEG XL. Resize, rotate, flip and crop a picture in native memory with `NativeImage`. All native libraries are built from pinned sources. Works on Android, iOS, macOS, Windows, and Linux.
 
-> SDK constraint: `>=3.9.0 <4.0.0`
+> SDK constraint: `>=3.10.1 <4.0.0`
 
 ---
 
 ## Highlights
+
+- **Manipulations (`NativeImage`):**
+  - Decode, resize, rotate, flip, crop and encode without the pixels leaving native memory
+  - An 11.8 MP JPEG to a 512 px wide JPEG in 23 ms (251 ms with `package:image`): see [the measurements](#measured)
+  - Photos come out upright: the EXIF orientation of a JPEG, PNG or WebP is applied on decode
 
 - **JPEG (libjpeg-turbo):**
   - Read header (size, subsampling, colorspace)
@@ -155,6 +160,12 @@ final tif = TiffCodec().encode(rgba, width, height,
 ### Convert file format (codec → codec)
 
 ```dart
+// Any supported format to any other, in native memory:
+final image = NativeImage.decode(bytes);
+final avifOut = image.encode(ImageFormat.avif, quality: 75);
+image.dispose();
+
+// The same with two codecs and a Dart list in between:
 void convert(ImageCodec fromCodec, ImageCodec toCodec, List<int> bytes, String outPath) {
   final header = fromCodec.getHeader(bytes as Uint8List);
   final rgb = fromCodec.decode(bytes as Uint8List, pixelFormat: PixelFormat.rgba);
@@ -162,6 +173,100 @@ void convert(ImageCodec fromCodec, ImageCodec toCodec, List<int> bytes, String o
   File(outPath).writeAsBytesSync(out);
 }
 ```
+
+---
+
+## Manipulations (`NativeImage`)
+
+A `NativeImage` is a decoded picture in native memory. Decoding, turning, cropping, resizing and encoding all work on that buffer, so the pixels never become a Dart list on the way:
+
+```dart
+final image = NativeImage.decode(bytes); // any of the nine formats, set upright
+try {
+  image.resize(width: 512); // changes the picture and returns it
+  final webp = image.encode(ImageFormat.webp, quality: 80);
+} finally {
+  image.dispose(); // a 12 MP picture holds 48 MB outside the Dart heap
+}
+```
+
+The operations change the picture itself and return it, so they can be chained. To keep the original, work on a copy: `final thumb = image.clone()..resize(width: 128);`. A picture that was never disposed is freed when it is garbage collected; after `dispose()` every call throws `StateError`.
+
+| | |
+|---|---|
+| Create | `NativeImage.decode(bytes, {format, autoOrient, minWidth, minHeight})`, `NativeImage.fromPixels(pixels, width, height, {format, pitchBytes})` |
+| Turn and flip | `rotate90()`, `rotate180()`, `rotate270()`, `flipHorizontal()`, `flipVertical()`, `transform(TransformOp)`, `autoOrient()` |
+| Cut and scale | `crop(x, y, width, height)`, `resize({width, height, fit, filter})` |
+| Colour | `toGray()` (BT.601 luma), `flatten({background})` (puts transparency on a colour) |
+| Output | `encode(ImageFormat, {quality, subsampling})`, `encodeWith(codec, {quality, subsampling})`, `toBytes({format})` |
+| Lifetime | `clone()`, `dispose()`, `isDisposed` |
+
+Inside, a picture is `rgb` (decoded from a JPEG), `rgba` (from any other format) or `gray`. `toBytes(format: PixelFormat.bgra)` gives any other channel order. `encodeWith` takes a codec with its own settings, such as `WebpKit(method: 2)`; settings that a codec takes per call (PNG `compressionLevel`, TIFF `compression`) are at their defaults there.
+
+### Resize
+
+```dart
+image.resize(width: 512);                                    // 4000×3000 → 512×384
+image.resize(width: 256, height: 256);                       // stretched to a square
+image.resize(width: 256, height: 256, fit: ResizeFit.cover); // cut to a square, centred
+image.resize(width: 256, height: 256, fit: ResizeFit.contain); // fits inside: 256×192
+```
+
+- `filter`: `ResizeFilter.auto` (the default: Mitchell when shrinking, Catmull-Rom when enlarging), `nearest`, `box`, `bilinear`, `bicubic`, `mitchell`. With `auto`, a side that shrinks to a quarter or less is first averaged down by a whole factor and filtered from there: about half the time of one pass for nearly the same picture (on the test picture, 51 dB against one pass at 1/7.5 of the width and 41 dB at 1/60). A named filter is always one pass.
+- Colours are weighted by their alpha, so the colour under transparent pixels does not show at the edges of what is visible.
+- Values are filtered as stored, without converting to linear light, as most libraries do by default. One thread.
+- For a JPEG, tell `decode` how small is enough and it decodes at 1/2, 1/4 or 1/8 of the size, never building the full picture: `NativeImage.decode(jpeg, minWidth: 512)..resize(width: 512)`.
+
+The resizer is [stb_image_resize2](https://github.com/nothings/stb_image_resize), built with NEON on ARM and SSE2 on x86-64.
+
+### Orientation
+
+A camera stores a photo as the sensor saw it and adds an EXIF tag that says how to turn it. `NativeImage.decode` reads the tag from a JPEG, a PNG (`eXIf` chunk) and a WebP (`EXIF` chunk) and turns the picture upright; `width` and `height` are those of the upright picture. `autoOrient: false` leaves the pixels as stored and keeps the tag in `orientation` (1–8) for a later `autoOrient()`.
+
+What the other formats do, here and in the codecs' own `decode`:
+
+- **JPEG XL:** libjxl applies the orientation itself, always.
+- **TIFF:** libtiff applies a mirrored or upside-down orientation (2–4). A quarter turn (5–8) is not applied: such a picture is mirrored as for 1–4 and stays on its side.
+- **AVIF:** the `irot` and `imir` properties are not applied.
+- The codecs' own `decode` of a JPEG, PNG or WebP returns the pixels as stored.
+
+`encode` writes no EXIF and no ICC profile: metadata is not carried over, and pixel values are not converted between colour spaces.
+
+### In the background
+
+A `NativeImage` belongs to the isolate that made it. To keep the UI thread free, run the whole chain in another isolate and return the encoded bytes:
+
+```dart
+final webp = await Isolate.run(() {
+  final image = NativeImage.decode(bytes, minWidth: 512);
+  try {
+    return image.resize(width: 512).encode(ImageFormat.webp, quality: 80);
+  } finally {
+    image.dispose();
+  }
+});
+```
+
+### Measured
+
+A 3840×3072 picture (11.8 MP) on an Apple M4, one thread, with `package:image` 4.13 (pure Dart) as the reference. Run it on your own picture with `dart run benchmark/codec_benchmark.dart path/to/image.png operations thumbnail`.
+
+| RGBA pixels, 11.8 MP | native | `package:image` |
+|---|---:|---:|
+| Rotate 90° | 6.9 ms | 71.3 ms |
+| Flip horizontally | 2.3 ms | 46.6 ms |
+| Resize to 512×410, opaque | 9.2 ms | 43.9 ms |
+| Resize to 512×410, with transparency | 18.4 ms | |
+
+| File to a 512 px wide file | `NativeImage` | `package:image` |
+|---|---:|---:|
+| JPEG → JPEG, `minWidth: 512` | 23.4 ms | |
+| JPEG → JPEG | 34.4 ms | 251.1 ms |
+| JPEG → WebP | 50.1 ms | |
+| PNG → PNG | 221.3 ms | 390.8 ms |
+| PNG → WebP | 227.8 ms | |
+
+Empty cells were not measured. Decoding takes most of the time in the lower table: the PNG rows are almost all inflate. These numbers are from arm64; x86-64 has not been measured yet.
 
 ---
 
@@ -304,6 +409,7 @@ Sizes are for one macOS arm64 library. AVIF bundles the libaom encoder; turn AVI
 
 - Setting `enabled: false` **excludes** that codec’s native binary from the build → smaller app.
 - Turn off PNG/WebP if you only need JPEG, etc.
+- The pixel operations library (`imagekit_ffi_ops`, about 220 KB) is always built and has no switch: `NativeImage`, `transformRgba` and `transform` of the codecs without a native transform of their own run on it.
 
 ### Skip specific platforms (`skip_platform`)
 
@@ -458,11 +564,12 @@ hooks:
 
 ## Performance Tips
 
+- For more than one step on a picture (decode, resize, encode), use [`NativeImage`](#manipulations-nativeimage): a chain of `decode`, `transformRgba` and `encode` copies the pixels into and out of a Dart list at every step.
 - `decode` and `encode` return ordinary Dart lists, copied out of native memory once. They are safe to return from `Isolate.run` and from Flutter's `compute`.
 - PNG picks its zlib level and strategy from the picture: see [PNG Encode Settings](#png-encode-settings). Avoid `compressionLevel: 9` unless size matters most: it is many times slower for a few percent.
 - Measure on your own images with `dart run benchmark/codec_benchmark.dart path/to/image.png`.
 - WebP `method: 2` halves the encoding time for about 7 % larger files: see [WebP Encode Settings](#webp-encode-settings).
-- For a thumbnail of a JPEG, use `decodeScaled` instead of decoding at full size: the result is 4, 16 or 64 times smaller in memory and comes 10–40 % sooner. Reading the compressed data takes most of the time and is the same at any scale, so the gain is in memory first.
+- For a thumbnail of a JPEG, use `NativeImage.decode(jpeg, minWidth: …)` or `decodeScaled` instead of decoding at full size: the result is 4, 16 or 64 times smaller in memory and comes 10–40 % sooner. Reading the compressed data takes most of the time and is the same at any scale, so the gain is in memory first.
 - Prefer JPEG YUV420 planar APIs for camera pipelines.
 - Tune JPEG `flags` (`fastDct`/`accurateDct`) to match your quality/speed needs.
 
@@ -491,3 +598,4 @@ MIT License — see [LICENSE](https://github.com/zhukeev/imagekit_ffi/blob/main/
 - [libavif](https://github.com/AOMediaCodec/libavif) (BSD-2) and [libaom](https://aomedia.googlesource.com/aom/) (BSD-2 with the AOMedia patent licence)
 - [libjxl](https://github.com/libjxl/libjxl) (BSD-3), [highway](https://github.com/google/highway) (Apache-2.0 / BSD-3), [brotli](https://github.com/google/brotli) (MIT), [Little CMS](https://github.com/mm2/Little-CMS) (MIT)
 - [qoi.h](https://github.com/phoboslab/qoi) (MIT)
+- [stb_image_resize2](https://github.com/nothings/stb_image_resize) (MIT or public domain)
