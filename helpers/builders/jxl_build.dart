@@ -157,10 +157,13 @@ final class JxlBuild extends LibBuilder {
         'brotlicommon',
         ...cxx,
         if (os == OS.android || os == OS.linux) 'm',
+        // highway reports a failed check to the Android log.
+        if (os == OS.android) 'log',
         // On Android pthreads are part of libc: there is no libpthread.
         if (os == OS.linux) 'pthread',
       ],
       libraryDirectories: [libDir],
+      flags: linkFlags,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {
         'NDEBUG': null,

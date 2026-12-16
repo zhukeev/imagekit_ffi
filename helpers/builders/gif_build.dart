@@ -59,6 +59,7 @@ final class GifBuild extends LibBuilder {
         for (final f in _giflibSources) p.join(srcDir, f),
       ],
       includes: [srcDir, p.join(root, 'native')],
+      flags: linkFlags,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {'NDEBUG': null},
       optimizationLevel: OptimizationLevel.o3,

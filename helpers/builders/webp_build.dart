@@ -198,6 +198,7 @@ final class WebpBuild extends LibBuilder {
         if (os == OS.android || os == OS.linux) 'm',
       ],
       libraryDirectories: [libDir],
+      flags: linkFlags,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {'NDEBUG': null},
     );

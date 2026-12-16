@@ -5,6 +5,7 @@ import 'package:native_toolchain_c/native_toolchain_c.dart';
 import 'package:path/path.dart' as p;
 
 import '../defines/defines.dart';
+import 'lib_builder.dart' show noUndefinedFlags;
 
 /// Builds a codec that is only our own C code (no third-party library), such
 /// as BMP or QOI. `user_defines` only control whether it is built:
@@ -62,7 +63,7 @@ final class GlueBuild {
       assetName: assetName,
       sources: [...sources, ...headers],
       includes: [p.join(root, 'native')],
-      flags: flags,
+      flags: [...flags, ...noUndefinedFlags(input.config.code.targetOS)],
       libraries: libraries,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {'NDEBUG': null},

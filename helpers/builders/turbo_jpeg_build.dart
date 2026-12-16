@@ -93,7 +93,9 @@ final class TurboJpegBuild extends LibBuilder {
           : [libName],
       libraryDirectories: libraryDirs,
       linkModePreference: LinkModePreference.dynamic,
-      flags: input.config.code.targetOS == OS.windows ? windowsFlags : [],
+      flags: input.config.code.targetOS == OS.windows
+          ? windowsFlags
+          : linkFlags,
     );
 
     await cb.run(input: input, output: output, logger: Logger(_logTag));

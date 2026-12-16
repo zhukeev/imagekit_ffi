@@ -101,6 +101,7 @@ final class TiffBuild extends LibBuilder {
         if (os == OS.android || os == OS.linux) 'm',
       ],
       libraryDirectories: [libDir, zlib.libDir],
+      flags: linkFlags,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {'NDEBUG': null},
       optimizationLevel: OptimizationLevel.o3,

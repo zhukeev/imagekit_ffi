@@ -43,6 +43,9 @@ abstract class LibBuilder {
   /// Entry point to perform the build. Subclasses implement details.
   Future<void> runBuild();
 
+  /// Linker flags every glue library gets: see [noUndefinedFlags].
+  List<String> get linkFlags => noUndefinedFlags(input.config.code.targetOS);
+
   /// The directory for [key]'s third-party sources, CMake build trees and
   /// installs.
   ///
@@ -1128,3 +1131,9 @@ AndroidPaths resolveAndroidPaths({
 /// `major.minor[.patch]` for CMake's `CMAKE_OSX_DEPLOYMENT_TARGET`.
 String _appleVersion(AppleVersion v) =>
     v.patch == 0 ? '${v.major}.${v.minor}' : '${v.major}.${v.minor}.${v.patch}';
+
+/// On Android a symbol that no library the glue names provides is not an
+/// error at link time: `dlopen` fails on the device ("cannot locate
+/// symbol"). `--no-undefined` makes the link fail instead.
+List<String> noUndefinedFlags(OS os) =>
+    os == OS.android ? const ['-Wl,--no-undefined'] : const [];

@@ -94,10 +94,11 @@ final class PngBuild extends LibBuilder {
       includes: includePaths,
       libraries: isWindows
           ? [pngName, zlibName, 'libucrt', 'libvcruntime']
-          : [pngName, zlibName],
+          // libpng calls frexp, modf and pow for gamma and sCAL.
+          : [pngName, zlibName, if (os == OS.android || os == OS.linux) 'm'],
       libraryDirectories: libraryDirs,
       linkModePreference: LinkModePreference.dynamic,
-      flags: isWindows ? ['/MT'] : [],
+      flags: isWindows ? ['/MT'] : linkFlags,
     );
 
     await cb.run(input: input, output: output, logger: Logger(_logTag));

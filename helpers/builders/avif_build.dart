@@ -97,6 +97,7 @@ final class AvifBuild extends LibBuilder {
         if (os == OS.linux) 'pthread',
       ],
       libraryDirectories: [built['lib']!, aom.libDir],
+      flags: linkFlags,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {'NDEBUG': null},
       optimizationLevel: OptimizationLevel.o3,
