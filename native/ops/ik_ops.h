@@ -36,7 +36,10 @@ enum {
 
 /* Resize filters. The ids match the Dart `ResizeFilter` enum. */
 enum {
-  IK_FILTER_AUTO = 0,     /* Mitchell when shrinking, Catmull-Rom when growing */
+  /* Mitchell when shrinking, Catmull-Rom when growing. A side shrunk to a
+   * quarter or less is first averaged down by a whole factor with the box
+   * filter, to no less than twice the target. */
+  IK_FILTER_AUTO = 0,
   IK_FILTER_NEAREST = 1,  /* point sampling */
   IK_FILTER_BOX = 2,
   IK_FILTER_BILINEAR = 3, /* triangle */
@@ -46,9 +49,10 @@ enum {
 
 /* Resize flags. */
 enum {
-  /* The alpha channel is not used to weight the colours. Twice as fast, and
-   * exact when every pixel is opaque. With real transparency it lets the
-   * colour of transparent pixels bleed into their neighbours. */
+  /* The alpha channel is not used to weight the colours. With real
+   * transparency that lets the colour of transparent pixels bleed into
+   * their neighbours. A picture found to be fully opaque is resized this
+   * way without the flag: the weights would all be one. */
   IK_RESIZE_NO_ALPHA_WEIGHT = 1 << 0,
   /* Filter in linear light: the bytes are taken as sRGB. Slower. */
   IK_RESIZE_SRGB = 1 << 1,

@@ -9,6 +9,57 @@ import 'core/native_codec.dart';
 import 'formats.dart';
 import 'ops/ops.dart';
 
+/// What [NativeImage.resize] does when the width and the height it is given
+/// do not have the proportions of the picture.
+enum ResizeFit {
+  /// The picture gets exactly that width and height and is stretched or
+  /// squeezed to fit.
+  fill,
+
+  /// The picture keeps its proportions and becomes as large as fits inside
+  /// that width and height: one side matches, the other is shorter.
+  contain,
+
+  /// The picture keeps its proportions and covers that width and height
+  /// completely; what sticks out is cut off, equally on both sides. The
+  /// result is exactly that width and height.
+  cover,
+}
+
+/// How [NativeImage.resize] computes the new pixels.
+enum ResizeFilter {
+  /// The usual choice. [mitchell] when shrinking, [bicubic] when enlarging.
+  ///
+  /// A side that shrinks to a quarter or less is first averaged down by a
+  /// whole factor, to no less than twice the target, and filtered from
+  /// there. That takes about half the time of one pass and gives nearly the
+  /// same picture. To get exactly one pass, name the filter.
+  auto(0),
+
+  /// The nearest source pixel, no blending. Blocky, and the fastest. For
+  /// pixel art, and for masks whose values must not be mixed.
+  nearest(1),
+
+  /// The average of the source pixels each new pixel covers. Fast and clean
+  /// for shrinking; blocky for enlarging.
+  box(2),
+
+  /// Linear blend. Soft.
+  bilinear(3),
+
+  /// Catmull-Rom cubic. Sharp; can overshoot a little at hard edges.
+  bicubic(4),
+
+  /// Mitchell-Netravali cubic. A little softer than [bicubic], with less
+  /// overshoot.
+  mitchell(5);
+
+  const ResizeFilter(this.value);
+
+  /// The operations library's `IK_FILTER_*` value.
+  final int value;
+}
+
 /// A picture whose pixels live in native memory, for doing several things to
 /// it in a row: decode, rotate, crop, encode.
 ///
@@ -19,7 +70,7 @@ import 'ops/ops.dart';
 /// ```dart
 /// final image = NativeImage.decode(bytes);
 /// try {
-///   image.rotate90().crop(0, 0, 512, 512);
+///   image.rotate90().resize(width: 512);
 ///   final webp = image.encode(ImageFormat.webp, quality: 80);
 /// } finally {
 ///   image.dispose();
@@ -66,9 +117,34 @@ final class NativeImage implements ffi.Finalizable {
   /// names it. A JPEG gives an [PixelFormat.rgb] picture; every other format
   /// gives [PixelFormat.rgba].
   ///
+  /// [minWidth] and [minHeight] say how small a picture is enough, for when
+  /// it is going to be shrunk anyway. A JPEG is then decoded at 1/2, 1/4 or
+  /// 1/8 of its size, the smallest of them that is still at least that wide
+  /// and that high: the full-size picture is never built, which saves most
+  /// of the memory and part of the decoding time. The picture may come out
+  /// larger than asked, so follow with [resize]. The other formats decode at
+  /// full size.
+  ///
+  /// ```dart
+  /// // A 4000×3000 photo is decoded at 1000×750.
+  /// final thumb = NativeImage.decode(jpeg, minWidth: 512)..resize(width: 512);
+  /// ```
+  ///
   /// Throws [ImageKitException] when the format is not recognised or the
-  /// file cannot be decoded.
-  factory NativeImage.decode(Uint8List bytes, {ImageFormat? format}) {
+  /// file cannot be decoded, and [ArgumentError] for a negative [minWidth]
+  /// or [minHeight].
+  factory NativeImage.decode(
+    Uint8List bytes, {
+    ImageFormat? format,
+    int minWidth = 0,
+    int minHeight = 0,
+  }) {
+    if (minWidth < 0) {
+      throw ArgumentError.value(minWidth, 'minWidth', 'Must not be negative');
+    }
+    if (minHeight < 0) {
+      throw ArgumentError.value(minHeight, 'minHeight', 'Must not be negative');
+    }
     final found = format ?? ImageFormat.detect(bytes);
     if (found == null) {
       throw const ImageKitException(-1, 'Not an image in a supported format');
@@ -84,6 +160,8 @@ final class NativeImage implements ffi.Finalizable {
         data,
         bytes.length,
         pixelFormat: pixelFormat,
+        minWidth: minWidth,
+        minHeight: minHeight,
       );
       return NativeImage._(
         picture.pixels,
@@ -323,6 +401,116 @@ final class NativeImage implements ffi.Finalizable {
     );
     _replace(out, width, height, _format);
     return this;
+  }
+
+  /// Changes the size of the picture to [width] × [height] pixels.
+  ///
+  /// With only one of the two given, the other follows from the proportions
+  /// of the picture. With both, [fit] says what happens when they do not
+  /// have those proportions: see [ResizeFit].
+  ///
+  /// ```dart
+  /// image.resize(width: 512);                        // 4000×3000 → 512×384
+  /// image.resize(width: 256, height: 256);           // stretched to a square
+  /// image.resize(width: 256, height: 256, fit: ResizeFit.cover); // cut to one
+  /// ```
+  ///
+  /// The colours of an [PixelFormat.rgba] picture are weighted by their
+  /// alpha, so the colour under transparent pixels does not show up at the
+  /// edges of what is visible. Values are filtered as they are stored,
+  /// without converting to linear light.
+  ///
+  /// Throws [ArgumentError] when neither [width] nor [height] is given, when
+  /// one of them is not positive, or when the new size is more than 2^28
+  /// pixels.
+  NativeImage resize({
+    int? width,
+    int? height,
+    ResizeFit fit = ResizeFit.fill,
+    ResizeFilter filter = ResizeFilter.auto,
+  }) {
+    _checkAlive();
+    if (width == null && height == null) {
+      throw ArgumentError('resize needs a width, a height or both');
+    }
+    for (final (side, name) in [(width, 'width'), (height, 'height')]) {
+      if (side != null && (side <= 0 || side > maxImagePixels)) {
+        throw ArgumentError.value(side, name, 'Expected 1..2^28');
+      }
+    }
+
+    // The part of the picture that is resized, and the size it gets.
+    var x = 0, y = 0, fromW = _width, fromH = _height;
+    final int toW, toH;
+    if (height == null) {
+      toW = width!;
+      toH = _proportional(_height, toW, _width);
+    } else if (width == null) {
+      toH = height;
+      toW = _proportional(_width, toH, _height);
+    } else {
+      // Whether the picture is wider than the target, proportions compared.
+      final wider = _width * height > width * _height;
+      switch (fit) {
+        case ResizeFit.fill:
+          (toW, toH) = (width, height);
+        case ResizeFit.contain:
+          if (wider) {
+            (toW, toH) = (width, _proportional(_height, width, _width));
+          } else {
+            (toW, toH) = (_proportional(_width, height, _height), height);
+          }
+        case ResizeFit.cover:
+          (toW, toH) = (width, height);
+          if (wider) {
+            fromW = _proportional(_height, width, height).clamp(1, _width);
+            x = (_width - fromW) ~/ 2;
+          } else {
+            fromH = _proportional(_width, height, width).clamp(1, _height);
+            y = (_height - fromH) ~/ 2;
+          }
+      }
+    }
+    if (toW > maxImagePixels ||
+        toH > maxImagePixels ||
+        toW * toH > maxImagePixels) {
+      throw ArgumentError(
+        'Image too large: $toW×$toH is more than 2^28 pixels',
+      );
+    }
+    if (toW == _width &&
+        toH == _height &&
+        fromW == _width &&
+        fromH == _height) {
+      return this;
+    }
+
+    final out = allocOutput(toW * toH * _bpp);
+    _check(
+      opsResize(
+        _pixels + (y * _width + x) * _bpp,
+        fromW,
+        fromH,
+        _width * _bpp,
+        out,
+        toW,
+        toH,
+        0,
+        _format.value,
+        filter.value,
+        0,
+      ),
+      'resize',
+      out,
+    );
+    _replace(out, toW, toH, _format);
+    return this;
+  }
+
+  /// [side] scaled by [to] / [from], rounded, and at least one pixel.
+  static int _proportional(int side, int to, int from) {
+    final scaled = (2 * side * to + from) ~/ (2 * from);
+    return scaled < 1 ? 1 : scaled;
   }
 
   /// Turns the colours into shades of gray: the BT.601 luma of each pixel.

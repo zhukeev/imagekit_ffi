@@ -3,7 +3,8 @@
 //
 //   dart run benchmark/codec_benchmark.dart [image.png|image.jpg] [section...]
 //
-// Sections: codecs, jpeg-scale, operations, transform. All of them by default.
+// Sections: codecs, jpeg-scale, operations, transform, thumbnail. All of them
+// by default.
 //
 // Defaults to example/image.png (a real photo: synthetic gradients and noise
 // favour different PNG filters than real images do). Throughput is megapixels per second of the uncompressed image. Run it on an
@@ -37,6 +38,7 @@ void main(List<String> args) {
   if (wanted('jpeg-scale')) _jpegScale(rgba, width, height);
   if (wanted('operations')) _operations(rgba, width, height);
   if (wanted('transform')) _transform(rgba, width, height);
+  if (wanted('thumbnail')) _thumbnail(rgba, width, height);
 }
 
 void _codecs(Uint8List rgba, int width, int height) {
@@ -140,11 +142,11 @@ void _operations(Uint8List rgba, int width, int height) {
     bytes: rgba.buffer,
     numChannels: 4,
   );
-  print('\n${'operation'.padRight(38)}${'ms'.padLeft(9)}${'MP/s'.padLeft(9)}');
+  print('\n${'operation'.padRight(46)}${'ms'.padLeft(9)}${'MP/s'.padLeft(9)}');
   void row(String name, void Function() body) {
     final seconds = _measure(body);
     print(
-      '${name.padRight(38)}${(seconds * 1e3).toStringAsFixed(2).padLeft(9)}'
+      '${name.padRight(46)}${(seconds * 1e3).toStringAsFixed(2).padLeft(9)}'
       '${(megapixels / seconds).toStringAsFixed(0).padLeft(9)}',
     );
   }
@@ -198,27 +200,36 @@ void _operations(Uint8List rgba, int width, int height) {
         TransformOp.rot180.value,
       ),
     );
-    for (final (name, format, flags) in [
-      ('rgba', PixelFormat.rgba, 0),
-      ('rgba, alpha not weighted', PixelFormat.rgba, resizeNoAlphaWeight),
-    ]) {
-      row(
-        'native resize to ${thumbWidth}x$thumbHeight, $name',
-        () => opsResize(
-          src,
-          width,
-          height,
-          0,
-          dst,
-          thumbWidth,
-          thumbHeight,
-          0,
-          format.value,
-          0,
-          flags,
-        ),
-      );
+    void resizeRow(String name, PixelFormat format, int filter, int flags) =>
+        row(
+          'native resize to ${thumbWidth}x$thumbHeight, $name',
+          () => opsResize(
+            src,
+            width,
+            height,
+            0,
+            dst,
+            thumbWidth,
+            thumbHeight,
+            0,
+            format.value,
+            filter,
+            flags,
+          ),
+        );
+    final mitchell = ResizeFilter.mitchell.value;
+    // An opaque picture is resized without alpha weights; see ik_ops_resize.
+    resizeRow('rgba', PixelFormat.rgba, 0, 0);
+    resizeRow('rgba, one pass', PixelFormat.rgba, mitchell, 0);
+    // The same bytes read as four plain channels: what RGB costs per byte.
+    resizeRow('rgbx', PixelFormat.rgbx, 0, 0);
+    // Some transparency, so that the colours are weighted by alpha.
+    final view = src.asTypedList(bytes);
+    for (var i = 3; i < bytes; i += 4) {
+      view[i] = 128 + (i >> 2) % 128;
     }
+    resizeRow('translucent', PixelFormat.rgba, 0, 0);
+    resizeRow('translucent, one pass', PixelFormat.rgba, mitchell, 0);
   } finally {
     malloc.free(src);
     malloc.free(dst);
@@ -233,6 +244,65 @@ void _operations(Uint8List rgba, int width, int height) {
       width: thumbWidth,
       height: thumbHeight,
       interpolation: img.Interpolation.average,
+    ),
+  );
+}
+
+/// The whole way from a file to a smaller file: decode, resize to 512 pixels
+/// wide, encode. With NativeImage the pixels stay in native memory; with
+/// package:image everything is Dart.
+void _thumbnail(Uint8List rgba, int width, int height) {
+  const thumbWidth = 512;
+  if (width <= thumbWidth) {
+    print('\nthumbnail: the picture is not wider than $thumbWidth pixels');
+    return;
+  }
+  final jpeg = TurboJpeg().encode(rgba, width, height, quality: 90);
+  final png = PngKit().encode(rgba, width, height);
+  print('\n${'file to a 512 px wide file'.padRight(46)}${'ms'.padLeft(9)}');
+  void row(String name, void Function() body) {
+    print(
+      '${name.padRight(46)}'
+      '${(_measure(body) * 1e3).toStringAsFixed(1).padLeft(9)}',
+    );
+  }
+
+  Uint8List viaNative(Uint8List file, ImageFormat to, {int minWidth = 0}) {
+    final image = NativeImage.decode(file, minWidth: minWidth);
+    try {
+      return image.resize(width: thumbWidth).encode(to);
+    } finally {
+      image.dispose();
+    }
+  }
+
+  row('jpeg -> jpeg', () => viaNative(jpeg, ImageFormat.jpeg));
+  row(
+    'jpeg -> jpeg, decoded at a reduced size',
+    () => viaNative(jpeg, ImageFormat.jpeg, minWidth: thumbWidth),
+  );
+  row('jpeg -> webp', () => viaNative(jpeg, ImageFormat.webp));
+  row('png -> png', () => viaNative(png, ImageFormat.png));
+  row('png -> webp', () => viaNative(png, ImageFormat.webp));
+  row(
+    'package:image jpeg -> jpeg',
+    () => img.encodeJpg(
+      img.copyResize(
+        img.decodeJpg(jpeg)!,
+        width: thumbWidth,
+        interpolation: img.Interpolation.average,
+      ),
+      quality: 90,
+    ),
+  );
+  row(
+    'package:image png -> png',
+    () => img.encodePng(
+      img.copyResize(
+        img.decodePng(png)!,
+        width: thumbWidth,
+        interpolation: img.Interpolation.average,
+      ),
     ),
   );
 }

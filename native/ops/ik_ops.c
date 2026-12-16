@@ -2,6 +2,7 @@
 #include "ik_ops.h"
 
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* The resizer. Everything in it is static: no symbol leaves this file. */
@@ -198,14 +199,21 @@ static int resize_filter(int filter) {
   }
 }
 
+static int resize_pass(const uint8_t *src, int sw, int sh, int src_stride,
+                       uint8_t *dst, int dw, int dh, int dst_stride,
+                       int layout, stbir_datatype type, int stb_filter) {
+  void *done = stbir_resize(src, sw, sh, src_stride, dst, dw, dh, dst_stride,
+                            (stbir_pixel_layout)layout, type, STBIR_EDGE_CLAMP,
+                            (stbir_filter)stb_filter);
+  return done ? IK_OPS_OK : IK_OPS_ENOMEM;
+}
+
 int ik_ops_resize(const uint8_t *src, int sw, int sh, int src_stride,
                   uint8_t *dst, int dw, int dh, int dst_stride,
                   int pixel_format, int filter, int flags) {
   const int bpp = ik_pf_bpp(pixel_format);
-  const int layout =
-      resize_layout(pixel_format, !(flags & IK_RESIZE_NO_ALPHA_WEIGHT));
   const int stb_filter = resize_filter(filter);
-  if (layout < 0 || stb_filter < 0) return IK_OPS_EARG;
+  if (resize_layout(pixel_format, 1) < 0 || stb_filter < 0) return IK_OPS_EARG;
   if (!image_ok(src, sw, sh, bpp, &src_stride)) return IK_OPS_EARG;
   if (!image_ok(dst, dw, dh, bpp, &dst_stride)) return IK_OPS_EARG;
 
@@ -218,10 +226,40 @@ int ik_ops_resize(const uint8_t *src, int sw, int sh, int src_stride,
     return IK_OPS_OK;
   }
 
+  /* Weighting the colours by alpha takes about as long again as the resize
+   * itself and changes nothing when every pixel is opaque. Looking first is
+   * cheap, and stops at the first pixel that is not. */
+  int weight_alpha = !(flags & IK_RESIZE_NO_ALPHA_WEIGHT);
+  if (weight_alpha && ik_pf_has_alpha(pixel_format) &&
+      ik_ops_is_opaque(src, sw, sh, src_stride, pixel_format) == 1) {
+    weight_alpha = 0;
+  }
+  const int layout = resize_layout(pixel_format, weight_alpha);
   const stbir_datatype type =
       (flags & IK_RESIZE_SRGB) ? STBIR_TYPE_UINT8_SRGB : STBIR_TYPE_UINT8;
-  void *done = stbir_resize(src, sw, sh, src_stride, dst, dw, dh, dst_stride,
-                            (stbir_pixel_layout)layout, type, STBIR_EDGE_CLAMP,
-                            (stbir_filter)stb_filter);
-  return done ? IK_OPS_OK : IK_OPS_ENOMEM;
+
+  /* AUTO, shrinking a side to a quarter or less: a wide filter over every
+   * source pixel is slow, so the side is first averaged down by a whole
+   * factor with the box filter, to no less than twice the target, and the
+   * real filter does the rest. */
+  if (filter == IK_FILTER_AUTO) {
+    const int fx = sw / dw / 2, fy = sh / dh / 2;
+    if (fx >= 2 || fy >= 2) {
+      const int kx = fx < 2 ? 1 : fx, ky = fy < 2 ? 1 : fy;
+      const int mw = (sw + kx - 1) / kx, mh = (sh + ky - 1) / ky;
+      const int mid_stride = mw * bpp;
+      uint8_t *mid = (uint8_t *)malloc((size_t)mid_stride * (size_t)mh);
+      if (!mid) return IK_OPS_ENOMEM;
+      int rc = resize_pass(src, sw, sh, src_stride, mid, mw, mh, mid_stride,
+                           layout, type, STBIR_FILTER_BOX);
+      if (rc == IK_OPS_OK) {
+        rc = resize_pass(mid, mw, mh, mid_stride, dst, dw, dh, dst_stride,
+                         layout, type, stb_filter);
+      }
+      free(mid);
+      return rc;
+    }
+  }
+  return resize_pass(src, sw, sh, src_stride, dst, dw, dh, dst_stride, layout,
+                     type, stb_filter);
 }

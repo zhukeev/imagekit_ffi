@@ -159,13 +159,15 @@ static void check_resize(int sw, int sh, int dw, int dh) {
   for (size_t f = 0; f < sizeof formats / sizeof formats[0]; ++f) {
     const int pf = formats[f], bpp = ik_pf_bpp(pf);
     for (size_t k = 0; k < sizeof filters / sizeof filters[0]; ++k) {
-      for (int flags = 0; flags < 4; ++flags) {
+      for (int flags = 0; flags < 8; ++flags) {
         /* A flat colour stays that colour, and row padding is untouched. */
         const int pad = 5;
         const int ss = sw * bpp + pad, ds = dw * bpp + pad;
         uint8_t *src = malloc((size_t)ss * (size_t)sh);
         uint8_t *dst = malloc((size_t)ds * (size_t)dh);
-        const uint8_t colour[4] = {200, 31, 7, 255};
+        /* flags bit 2 here: a translucent colour. An opaque picture is
+         * resized without alpha weights, a translucent one with them. */
+        const uint8_t colour[4] = {200, 31, 7, (flags & 4) ? 128 : 255};
         for (int y = 0; y < sh; ++y) {
           for (int x = 0; x < sw; ++x) {
             memcpy(src + (size_t)y * ss + (size_t)x * bpp, colour, (size_t)bpp);
@@ -174,7 +176,7 @@ static void check_resize(int sw, int sh, int dw, int dh) {
         }
         memset(dst, 0x5A, (size_t)ds * (size_t)dh);
         const int rc = ik_ops_resize(src, sw, sh, ss, dst, dw, dh, ds, pf,
-                                     filters[k], flags);
+                                     filters[k], flags & 3);
         CHECK(rc == 0, "resize rc=%d pf=%d filter=%d", rc, pf, filters[k]);
         for (int y = 0; y < dh; ++y) {
           for (int x = 0; x < dw; ++x) {
@@ -212,6 +214,95 @@ static void check_resize_identity(void) {
   free(src);
 }
 
+/* AUTO shrinks a side to a quarter or less in two passes. On a smooth
+ * picture that has to give nearly what one Mitchell pass gives. */
+static void check_resize_two_passes(int sw, int sh, int dw, int dh) {
+  const int pfs[] = {IK_PF_GRAY, IK_PF_RGB, IK_PF_RGBA};
+  for (size_t f = 0; f < 3; ++f) {
+    const int pf = pfs[f], bpp = ik_pf_bpp(pf);
+    const int pad = 3, ss = sw * bpp + pad, ds = dw * bpp + pad;
+    uint8_t *src = malloc((size_t)ss * (size_t)sh);
+    uint8_t *one = malloc((size_t)ds * (size_t)dh);
+    uint8_t *two = malloc((size_t)ds * (size_t)dh);
+    for (int y = 0; y < sh; ++y) {
+      for (int x = 0; x < sw; ++x) {
+        uint8_t *p = src + (size_t)y * ss + (size_t)x * bpp;
+        for (int c = 0; c < bpp; ++c) {
+          /* Ramps and a slow wave; the fourth channel, alpha, from 55 up. */
+          const int v = c == 0   ? x * 255 / (sw > 1 ? sw - 1 : 1)
+                        : c == 1 ? y * 255 / (sh > 1 ? sh - 1 : 1)
+                        : c == 2 ? (x * 3 + y * 5) / 8 % 256
+                                 : 55 + (x + y) * 200 / (sw + sh);
+          p[c] = (uint8_t)v;
+        }
+      }
+      memset(src + (size_t)y * ss + (size_t)sw * bpp, 0xEE, pad);
+    }
+    memset(one, 0x5A, (size_t)ds * (size_t)dh);
+    memset(two, 0x5A, (size_t)ds * (size_t)dh);
+    CHECK(ik_ops_resize(src, sw, sh, ss, one, dw, dh, ds, pf, IK_FILTER_MITCHELL,
+                        0) == 0, "one pass failed");
+    CHECK(ik_ops_resize(src, sw, sh, ss, two, dw, dh, ds, pf, IK_FILTER_AUTO,
+                        0) == 0, "two passes failed");
+    double error = 0;
+    int worst = 0;
+    for (int y = 0; y < dh; ++y) {
+      for (int i = 0; i < dw * bpp; ++i) {
+        const int d = abs(one[(size_t)y * ds + i] - two[(size_t)y * ds + i]);
+        error += d * d;
+        if (d > worst) worst = d;
+      }
+      for (int i = 0; i < pad; ++i) {
+        CHECK(two[(size_t)y * ds + (size_t)dw * bpp + i] == 0x5A,
+              "two passes wrote row padding, pf=%d", pf);
+      }
+    }
+    error /= (double)dw * dh * bpp;
+    /* 2.0 is a PSNR of 45 dB. The blue ramp wraps around, a hard edge that
+     * the two filters round differently: hence the looser worst case. */
+    CHECK(error <= 2.0 && worst <= 40,
+          "two passes are far from one: %dx%d -> %dx%d pf=%d mse=%.2f worst=%d",
+          sw, sh, dw, dh, pf, error, worst);
+    free(two);
+    free(one);
+    free(src);
+  }
+}
+
+/* An opaque picture is resized without alpha weights. That must be what the
+ * flag gives, leave every pixel opaque, and be within one level of what the
+ * weights give. */
+static void check_resize_opaque(int filter) {
+  enum { W = 64, H = 48, DW = 20, DH = 15 };
+  int ss;
+  uint8_t *src = make(W, H, 4, 0, &ss);
+  uint8_t plain[DW * DH * 4], flagged[DW * DH * 4], weighted[DW * DH * 4];
+  for (int i = 0; i < W * H; ++i) src[i * 4 + 3] = 255;
+  CHECK(ik_ops_resize(src, W, H, 0, plain, DW, DH, 0, IK_PF_RGBA, filter, 0) == 0,
+        "opaque resize failed");
+  CHECK(ik_ops_resize(src, W, H, 0, flagged, DW, DH, 0, IK_PF_RGBA, filter,
+                      IK_RESIZE_NO_ALPHA_WEIGHT) == 0, "flagged resize failed");
+  CHECK(!memcmp(plain, flagged, sizeof plain),
+        "an opaque picture is not resized as with the flag, filter=%d", filter);
+  for (int i = 0; i < DW * DH; ++i) {
+    CHECK(plain[i * 4 + 3] == 255, "opaque came out as alpha %d, filter=%d",
+          plain[i * 4 + 3], filter);
+  }
+  /* One translucent pixel in the last corner brings the weights back; away
+   * from that corner the picture is the same one. */
+  src[(W * H - 1) * 4 + 3] = 254;
+  CHECK(ik_ops_resize(src, W, H, 0, weighted, DW, DH, 0, IK_PF_RGBA, filter,
+                      0) == 0, "weighted resize failed");
+  for (int y = 0; y < DH - 4; ++y) {
+    for (int i = 0; i < (DW - 4) * 4; ++i) {
+      const int d = abs(plain[y * DW * 4 + i] - weighted[y * DW * 4 + i]);
+      CHECK(d <= 1, "weights change an opaque picture by %d, filter=%d", d,
+            filter);
+    }
+  }
+  free(src);
+}
+
 /* A transparent pixel's colour must not leak into its opaque neighbours. */
 static void check_resize_alpha(void) {
   enum { W = 64, H = 64 };
@@ -230,6 +321,31 @@ static void check_resize_alpha(void) {
     CHECK(p[1] >= 250 && p[2] >= 250,
           "transparent red bled into pixel %d: %d,%d,%d,%d", i, p[0], p[1],
           p[2], p[3]);
+  }
+  free(src);
+}
+
+/* The same with clear pixels only in the last rows of a picture whose rows
+ * are far apart: the look for transparency must walk the rows by the stride,
+ * or it stops before it reaches them. */
+static void check_resize_alpha_padded(int filter) {
+  enum { W = 64, H = 64, STRIDE = W * 8 };
+  uint8_t *src = malloc((size_t)STRIDE * H), dst[16 * 16 * 4];
+  memset(src, 0xFF, (size_t)STRIDE * H); /* opaque white, padding included */
+  for (int y = H * 3 / 4; y < H; ++y) {
+    for (int x = 0; x < W; ++x) {
+      const uint8_t clear_red[4] = {255, 0, 0, 0};
+      memcpy(src + (size_t)y * STRIDE + (size_t)x * 4, clear_red, 4);
+    }
+  }
+  CHECK(ik_ops_resize(src, W, H, STRIDE, dst, 16, 16, 0, IK_PF_RGBA, filter,
+                      0) == 0, "padded alpha resize failed");
+  for (int i = 0; i < 16 * 16; ++i) {
+    const uint8_t *p = dst + i * 4;
+    if (p[3] == 0) continue;
+    CHECK(p[1] >= 250 && p[2] >= 250,
+          "transparent red bled into pixel %d: %d,%d,%d,%d, filter=%d", i, p[0],
+          p[1], p[2], p[3], filter);
   }
   free(src);
 }
@@ -465,12 +581,29 @@ int main(int argc, char **argv) {
   }
   const int resizes[][4] = {{64, 48, 16, 12}, {16, 12, 64, 48}, {1, 1, 100, 100},
                             {4000, 1, 1, 1},  {7, 300, 300, 7}, {33, 17, 32, 17},
-                            {100, 100, 99, 101}};
+                            {100, 100, 99, 101}, {257, 131, 31, 17},
+                            {640, 480, 64, 48}, {1000, 30, 50, 29},
+                            {30, 1000, 29, 50}, {129, 65, 1, 1}};
   for (size_t r = 0; r < sizeof resizes / sizeof resizes[0]; ++r) {
     check_resize(resizes[r][0], resizes[r][1], resizes[r][2], resizes[r][3]);
   }
+  /* Whole factors of 2, 3 and 5, a factor that leaves a remainder, and one
+   * side only. */
+  const int two_passes[][4] = {{640, 480, 160, 120}, {640, 480, 100, 75},
+                               {641, 479, 64, 48},   {1001, 333, 77, 31},
+                               {1200, 90, 100, 80},  {90, 1200, 80, 100}};
+  for (size_t r = 0; r < sizeof two_passes / sizeof two_passes[0]; ++r) {
+    check_resize_two_passes(two_passes[r][0], two_passes[r][1], two_passes[r][2],
+                            two_passes[r][3]);
+  }
+  for (size_t k = 0; k < sizeof filters / sizeof filters[0]; ++k) {
+    check_resize_opaque(filters[k]);
+  }
   check_resize_identity();
   check_resize_alpha();
+  check_resize_alpha_padded(IK_FILTER_AUTO);
+  check_resize_alpha_padded(IK_FILTER_MITCHELL);
+  check_resize_alpha_padded(IK_FILTER_BILINEAR);
   const int shapes[][2] = {{1, 1}, {3, 5}, {255, 2}, {256, 2}, {257, 3}, {600, 2}};
   for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; ++i) {
     for (int pad = 0; pad <= 5; pad += 5) {
