@@ -272,7 +272,9 @@ void _checkLibrary(
       arch == Architecture.x64 &&
       // The x64 iOS simulator gets plain C: see AvifBuild._aomTargetCpu.
       os != OS.iOS &&
-      !_contains(bytes, 'AOM_SIMD_CAPS')) {
+      !(os == OS.windows
+          ? _aomConfiguredWithAvx2()
+          : _contains(bytes, 'AOM_SIMD_CAPS'))) {
     throw StateError(
       '$assetName: libaom was built without SIMD. Is nasm installed?',
     );
@@ -303,6 +305,22 @@ bool _contains(Uint8List bytes, String text) {
       if (bytes[i + j] != needle[j]) continue outer;
     }
     return true;
+  }
+  return false;
+}
+
+/// Whether libaom was configured for x86-64 with AVX2. For Windows, where
+/// the DLL that MSVC links does not show the name the check looks for.
+bool _aomConfiguredWithAvx2() {
+  final builds = Directory(p.join(_buildDir, 'avif', 'aom', 'build'));
+  if (!builds.existsSync()) return false;
+  for (final dir in builds.listSync().whereType<Directory>()) {
+    if (!p.basename(dir.path).startsWith('windows-x64-')) continue;
+    final config = File(p.join(dir.path, 'config', 'aom_config.h'));
+    if (config.existsSync() &&
+        RegExp(r'#define HAVE_AVX2 1\b').hasMatch(config.readAsStringSync())) {
+      return true;
+    }
   }
   return false;
 }
