@@ -68,16 +68,20 @@ jobs:
 
       # hottest (pub.dev/packages/hottest) runs the suite in warm workers
       # with cached kernels. It reuses .dart_tool/native_build like dart test,
-      # so a cold run costs no extra native build.
+      # so a cold run costs no extra native build. Not on Windows: hottest
+      # 0.2.0 hands the build hooks "dart" without ".exe", which hooks_runner
+      # rejects (--dart-binary does not reach it).
       - name: Install hottest
+        if: runner.os != 'Windows'
         run: dart pub global activate hottest 0.2.0
 
       # A fresh key per run (cache entries can't be overwritten), restored by
       # prefix; only main saves, so pull requests reuse main's kernels.
       - name: Restore hottest cache
+        if: runner.os != 'Windows'
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.os == 'Windows' && '~/AppData/Local/hottest' || '~/.cache/hottest' }}
+          path: ~/.cache/hottest
           key: hottest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.yaml') }}-${{ github.run_id }}
           restore-keys: |
             hottest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.yaml') }}-
@@ -87,26 +91,25 @@ jobs:
       # on retry, marking it flaky: fail on that, so the gate stays as strict
       # as dart test.
       - name: Test
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           set -o pipefail
-          # On Windows hottest hands the build hooks "dart" without ".exe",
-          # which hooks_runner rejects: name the executable.
-          args=()
-          if [ "$RUNNER_OS" = Windows ]; then
-            args+=(--dart-binary="$DART_HOME\\bin\\dart.exe")
-          fi
-          dart pub global run hottest "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/hottest.log"
+          dart pub global run hottest 2>&1 | tee "$RUNNER_TEMP/hottest.log"
           if grep -qi flaky "$RUNNER_TEMP/hottest.log"; then
             echo "::error::hottest marked a test as flaky (passed only on a retry)"
             exit 1
           fi
 
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: dart test
+
       - name: Save hottest cache
-        if: always() && github.ref == 'refs/heads/main'
+        if: always() && runner.os != 'Windows' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.os == 'Windows' && '~/AppData/Local/hottest' || '~/.cache/hottest' }}
+          path: ~/.cache/hottest
           key: hottest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.yaml') }}-${{ github.run_id }}
       - name: Run example
         run: dart run example/main.dart
