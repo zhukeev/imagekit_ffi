@@ -40,7 +40,8 @@ jobs:
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
-    timeout-minutes: 60
+    # The Apple job builds five targets.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -48,11 +49,9 @@ jobs:
           - { target: android-arm64, args: android arm64, os: ubuntu-latest }
           - { target: android-arm, args: android arm, os: ubuntu-latest }
           - { target: android-x64, args: android x64, os: ubuntu-latest }
-          - { target: ios-arm64, args: ios arm64, os: macos-latest }
-          - { target: ios-arm64-sim, args: ios arm64 sim, os: macos-latest }
-          - { target: ios-x64-sim, args: ios x64 sim, os: macos-latest }
-          - { target: macos-arm64, args: macos arm64, os: macos-latest }
-          - { target: macos-x64, args: macos x64, os: macos-latest }
+          # One job for the five Apple targets, one after another: GitHub
+          # runs at most five macOS jobs of an account at a time.
+          - { target: apple, args: 'ios arm64; ios arm64 sim; ios x64 sim; macos arm64; macos x64', os: macos-latest }
           # An old glibc, so that the libraries load on old distributions:
           # 2.34, the oldest the Dart SDK for arm64 runs on.
           - { target: linux-x64, args: linux x64, os: ubuntu-latest, container: 'almalinux:9' }
@@ -92,8 +91,14 @@ jobs:
         with:
           sdk: stable
       - run: dart pub get
+      # `args` holds one target, or several separated by ";".
       - name: Build
-        run: dart run tool/prebuilt_build.dart ${{ matrix.args }} --out prebuilt
+        shell: bash
+        run: |
+          IFS=';' read -ra targets <<< '${{ matrix.args }}'
+          for target in "${targets[@]}"; do
+            dart run tool/prebuilt_build.dart $target --out prebuilt
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: prebuilt-${{ matrix.target }}

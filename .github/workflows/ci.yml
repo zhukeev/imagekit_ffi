@@ -138,9 +138,8 @@ jobs:
           - { target: android-arm64, args: android arm64, os: ubuntu-latest }
           - { target: android-arm, args: android arm, os: ubuntu-latest }
           - { target: android-x64, args: android x64, os: ubuntu-latest }
-          - { target: ios-arm64, args: ios arm64, os: macos-latest }
-          - { target: ios-sim-arm64, args: ios arm64 sim, os: macos-latest }
-          - { target: ios-sim-x64, args: ios x64 sim, os: macos-latest }
+          # iOS is built by prebuilt.yml, when the native code changes: macOS
+          # jobs are few, GitHub runs at most five of an account at a time.
     steps:
       - uses: actions/checkout@v4
 
