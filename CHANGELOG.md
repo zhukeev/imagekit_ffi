@@ -1,6 +1,6 @@
 ## 0.1.0 (unreleased)
 
-* **New formats** (built and tested on macOS so far; other platforms follow):
+* **New formats** (tested on macOS, Linux and Windows; they build for Android and iOS, where they have not been run on a device yet):
   * **AVIF** — `AvifCodec` (libavif 1.4.2 + libaom 3.15.3): decode, encode (`quality` 100 = lossless, 4:4:4/4:2:2/4:2:0, gray, `speed`, `threads`), image sequences.
   * **JPEG XL** — `JxlCodec` (libjxl 0.13.0 with highway, brotli, lcms2): decode, encode (`quality` 100 = lossless, `effort`, `threads`), animation, and lossless JPEG recompression with `fromJpeg` / `toJpeg`.
   * **TIFF** — `TiffCodec` (libtiff 4.7.2 + zlib): first page of any common layout, encode gray/RGB/RGBA with `TiffCompression.none/lzw/deflate/packBits`, `pageCount`.

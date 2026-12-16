@@ -470,7 +470,7 @@ hooks:
 
 ## Roadmap
 
-- Native builds of the new formats on Windows, Linux, Android and iOS (developed and tested on macOS first).
+- Run the test suite on Android and iOS. Every library builds for both (arm64, armeabi-v7a and x86_64 on Android; device and simulator on iOS), and the tests run on macOS, Linux and Windows; GIF, TIFF, AVIF, JPEG XL, BMP and QOI have not been run on a phone yet. A codec you do not need can be left out of the build: see [Configure Native Builds](#configure-native-builds-enabledisable--sources).
 - HEIC is not planned: the HEVC patents and the GPL x265 encoder make it a poor fit for an MIT package.
 
 ---

@@ -56,6 +56,9 @@ final class TiffBuild extends LibBuilder {
         '-Dtiff-tests=OFF',
         '-Dtiff-contrib=OFF',
         '-Dtiff-docs=OFF',
+        // On iOS libtiff builds tiff.framework by default; -ltiff needs the
+        // plain archive.
+        '-Dtiff-framework=OFF',
         '-Dtiff-cxx=OFF',
         '-Dzlib=ON',
         '-Dpixarlog=ON',

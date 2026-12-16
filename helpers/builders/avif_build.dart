@@ -89,7 +89,9 @@ final class AvifBuild extends LibBuilder {
       libraries: [
         'avif',
         isWindows ? p.basenameWithoutExtension(aom.lib) : 'aom',
-        if (os == OS.android || os == OS.linux) ...['m', 'pthread'],
+        if (os == OS.android || os == OS.linux) 'm',
+        // On Android pthreads are part of libc: there is no libpthread.
+        if (os == OS.linux) 'pthread',
       ],
       libraryDirectories: [built['lib']!, aom.libDir],
       linkModePreference: LinkModePreference.dynamic,

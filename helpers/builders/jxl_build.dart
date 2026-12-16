@@ -72,7 +72,13 @@ final class JxlBuild extends LibBuilder {
       androidSdkRoot: defines.androidSdkRoot,
       androidNdkRoot: defines.androidNdkRoot,
       androidApiLevel: defines.androidApiLevel,
-      extraDefs: const [
+      extraDefs: [
+        // 32-bit Android builds as Thumb by default, and clang then fails on
+        // lcms2's cmsps2.c with "out of range pc-relative fixup value" (NDK
+        // r29). ARM mode compiles it.
+        if (os == OS.android &&
+            input.config.code.targetArchitecture == Architecture.arm)
+          '-DANDROID_ARM_MODE=arm',
         '-DBUILD_TESTING=OFF',
         '-DJPEGXL_ENABLE_TOOLS=OFF',
         '-DJPEGXL_ENABLE_DEVTOOLS=OFF',
@@ -147,7 +153,9 @@ final class JxlBuild extends LibBuilder {
         'brotlidec',
         'brotlicommon',
         ...cxx,
-        if (os == OS.android || os == OS.linux) ...['m', 'pthread'],
+        if (os == OS.android || os == OS.linux) 'm',
+        // On Android pthreads are part of libc: there is no libpthread.
+        if (os == OS.linux) 'pthread',
       ],
       libraryDirectories: [libDir],
       linkModePreference: LinkModePreference.dynamic,
