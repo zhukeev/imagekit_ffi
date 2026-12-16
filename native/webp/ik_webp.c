@@ -267,12 +267,43 @@ static int import_picture(WebPPicture* pic, const uint8_t* pixels,
 }
 
 
+// Encoder settings for one still picture. `quality` and `sharp_yuv` act on a
+// lossy picture only, `near_lossless` on a lossless one only (100 = exact).
+// Returns 0 if libwebp rejects them: method outside 0..6, quality or
+// near_lossless outside 0..100.
+static int make_config(WebPConfig *cfg, int lossless, int quality, int method,
+                       int sharp_yuv, int near_lossless)
+{
+  if (!WebPConfigInit(cfg))
+    return 0;
+  cfg->method = method;
+  if (lossless)
+  {
+    cfg->lossless = 1;
+    // `exact` keeps the RGB under fully transparent pixels. With it set,
+    // libwebp (1.4.0 and 1.6.0) leaves near-lossless out wherever it
+    // predicts pixels (any photograph), so the two are not combined.
+    cfg->exact = near_lossless >= 100;
+    cfg->near_lossless = near_lossless;
+  }
+  else
+  {
+    cfg->quality = (float)quality;
+    cfg->use_sharp_yuv = sharp_yuv ? 1 : 0;
+  }
+  return WebPValidateConfig(cfg);
+}
+
 // ---------------- API: encode from pixels ------------------------------------
 IK_EXPORT int32_t ik_webp_encode_from_pixels_ex(const uint8_t *pixels,
                                                  int32_t width, int32_t pitch, int32_t height,
                                                  int32_t pixel_format,
                                                  int32_t subsampling,
                                                  int32_t quality,
+                                                 int32_t lossless,
+                                                 int32_t method,
+                                                 int32_t sharp_yuv,
+                                                 int32_t near_lossless,
                                                  uint8_t **out, int64_t *out_len,
                                                  uint8_t *err, int32_t err_cap)
 {
@@ -285,29 +316,17 @@ IK_EXPORT int32_t ik_webp_encode_from_pixels_ex(const uint8_t *pixels,
   if (ik_check_dims(width, height, (char *)err, err_cap))
     return -6;
 
+  // Lossless is exact whatever `quality` says. Only near_lossless under 100
+  // lets libwebp alter the pixels (of a picture 64 pixels or more on a side).
+  const int want_lossless = lossless == IK_WEBP_LOSSLESS_BY_SUBSAMPLING
+                                ? choose_lossless_for_subsampling(subsampling)
+                                : lossless != 0;
   WebPConfig cfg;
-  if (!WebPConfigInit(&cfg))
+  if (!make_config(&cfg, want_lossless, quality, method, sharp_yuv, near_lossless))
   {
-    err_set((char *)err, err_cap, "WebPConfigInit failed");
+    err_set((char *)err, err_cap,
+            "invalid settings: method 0..6, quality and near_lossless 0..100");
     return -2;
-  }
-
-  const int want_lossless = choose_lossless_for_subsampling(subsampling);
-  if (want_lossless)
-  {
-    // Exact, whatever `quality` says: near_lossless keeps its default of 100
-    // (off). Anything lower lets libwebp alter the pixels of an image that
-    // is 64 pixels or more on a side.
-    cfg.lossless = 1;
-    cfg.exact = 1; // keep RGB under fully transparent pixels
-  }
-  else
-  {
-    // use_sharp_yuv is not set: it only acts on an ARGB picture, and the
-    // import below has already converted a lossy one to YUV 4:2:0.
-    cfg.lossless = 0;
-    cfg.quality = (float)quality; // 0..100
-    cfg.method = 4;
   }
 
   WebPPicture pic;
@@ -319,8 +338,10 @@ IK_EXPORT int32_t ik_webp_encode_from_pixels_ex(const uint8_t *pixels,
   pic.width = width;
   pic.height = height;
   // Lossless must import as ARGB: without use_argb the import converts to
-  // YUV 4:2:0 first and the "lossless" output is not lossless.
-  pic.use_argb = cfg.lossless;
+  // YUV 4:2:0 first and the "lossless" output is not lossless. The sharp
+  // conversion needs ARGB too: WebPEncode does it, where the import would
+  // have used the plain one.
+  pic.use_argb = cfg.lossless || cfg.use_sharp_yuv;
 
   if (!import_picture(&pic, pixels, width, height, pitch, pixel_format,
                       (char *)err, err_cap))
@@ -491,6 +512,7 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
                                             int32_t cropW, int32_t cropH,
                                             uint8_t **out, int64_t *out_len,
                                             int32_t flags,
+                                            int32_t method, int32_t sharp_yuv,
                                             uint8_t *err, int32_t err_cap)
 {
   (void)flags;  // suppress unused parameter warning
@@ -650,18 +672,18 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
   // Re-encode in the source's mode: lossless (exact, keeping RGB under
   // transparent pixels) or lossy quality 90.
   WebPConfig cfg;
-  WebPConfigInit(&cfg);
-  cfg.lossless = src_lossless;
-  cfg.exact = src_lossless;
-  cfg.quality = src_lossless ? 75.f : 90.f;
-  cfg.method = 4;
-  cfg.use_sharp_yuv = 1;
+  if (!make_config(&cfg, src_lossless, 90, method, sharp_yuv, 100))
+  {
+    WebPFree(rgba);
+    err_set((char *)err, err_cap, "invalid settings: method 0..6");
+    return -14;
+  }
 
   WebPPicture pic;
   WebPPictureInit(&pic);
   pic.width = w;
   pic.height = h;
-  pic.use_argb = cfg.lossless; // see ik_webp_encode_from_pixels_ex
+  pic.use_argb = cfg.lossless || cfg.use_sharp_yuv; // see ik_webp_encode_from_pixels_ex
   if (!WebPPictureImportRGBA(&pic, rgba, w * 4))
   {
     WebPFree(rgba);

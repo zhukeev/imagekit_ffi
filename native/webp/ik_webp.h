@@ -39,20 +39,28 @@ IK_EXPORT int ik_webp_decode_to_pixels(const uint8_t* data, int len,
                                        int pixel_format,
                                        uint8_t* err, int err_cap);
 
+// `lossless` argument: lossless when `subsampling` is 4:4:4, lossy otherwise.
+#define IK_WEBP_LOSSLESS_BY_SUBSAMPLING (-1)
+
 // Encode from pixels with specified pixel_format, pitch and quality (0..100).
 // On success returns 0 and sets *out/*out_len. Free with ik_webp_free().
 IK_EXPORT int ik_webp_encode_from_pixels_ex(const uint8_t* pixels,
                                             int width, int pitch, int height,
                                             int pixel_format,
-                                            int subsampling,    // Subsampling enum: 0=4:4:4 (lossless), 1=4:2:2, 2=4:2:0
-                                            int32_t quality,    // 0..100
+                                            int subsampling,    // Subsampling enum: 0=4:4:4, 1=4:2:2, 2=4:2:0
+                                            int32_t quality,    // 0..100, lossy only
+                                            int32_t lossless,   // 0, 1 or IK_WEBP_LOSSLESS_BY_SUBSAMPLING
+                                            int32_t method,     // 0 (fastest) .. 6 (smallest)
+                                            int32_t sharp_yuv,  // lossy only: sharp RGB -> YUV 4:2:0
+                                            int32_t near_lossless, // lossless only: 100 = exact, lower alters pixels
                                             uint8_t** out, int64_t* out_len,
                                             uint8_t* err, int err_cap);
 
 // Simple pixel-domain transform pipeline:
 // - Decode to RGBA
 // - Apply rotate/flip/transpose and optional crop
-// - Encode back to WebP (quality=90 by default inside)
+// - Encode back to WebP in the source's mode: lossless, or lossy quality 90,
+//   with `method` and `sharp_yuv` as in ik_webp_encode_from_pixels_ex
 //
 // `op` follows the Dart TransformOp enum (0=none, 1=hflip, 2=vflip,
 // 3=transpose, 4=transverse, 5=rot90, 6=rot180, 7=rot270). Crop is applied
@@ -62,6 +70,7 @@ IK_EXPORT int ik_webp_transform_simple(const uint8_t* data, int len,
                                        int cropX, int cropY, int cropW, int cropH,
                                        uint8_t** out, int64_t* out_len,
                                        int flags,
+                                       int method, int sharp_yuv,
                                        uint8_t* err, int err_cap);
 
 // Frees a buffer returned by the encoder.
@@ -80,10 +89,12 @@ IK_EXPORT int ik_webp_anim_decode(const uint8_t* data, int len,
 
 // Encodes `count` RGBA frames (each w * h * 4 bytes, contiguous) with
 // per-frame durations in ms. loop_count 0 = forever. lossless != 0 ignores
-// quality. Free the result with ik_webp_free.
+// quality and sharp_yuv. method is 0 (fastest) .. 6 (smallest). Free the
+// result with ik_webp_free.
 IK_EXPORT int ik_webp_anim_encode(const uint8_t* frames, int w, int h,
                                   int count, const int32_t* durations_ms,
                                   int loop_count, int quality, int lossless,
+                                  int method, int sharp_yuv,
                                   uint8_t** out, int64_t* out_len,
                                   uint8_t* err, int err_cap);
 

@@ -125,8 +125,9 @@ int ik_webp_anim_decode(const uint8_t *data, int len, uint8_t **out_frames,
 
 int ik_webp_anim_encode(const uint8_t *frames, int w, int h, int count,
                         const int32_t *durations_ms, int loop_count,
-                        int quality, int lossless, uint8_t **out,
-                        int64_t *out_len, uint8_t *err, int err_cap) {
+                        int quality, int lossless, int method, int sharp_yuv,
+                        uint8_t **out, int64_t *out_len, uint8_t *err,
+                        int err_cap) {
   char *e = (char *)err;
   if (!frames || !durations_ms || !out || !out_len || count <= 0) {
     ik_set_err(e, err_cap, "Null pointer or no frames");
@@ -148,8 +149,12 @@ int ik_webp_anim_encode(const uint8_t *frames, int w, int h, int count,
   cfg.lossless = lossless ? 1 : 0;
   cfg.exact = cfg.lossless;
   cfg.quality = lossless ? 75.f : (float)quality;
-  cfg.method = 4;
-  cfg.use_sharp_yuv = !lossless;
+  cfg.method = method;
+  cfg.use_sharp_yuv = !lossless && sharp_yuv; /* frames are ARGB: it acts */
+  if (!WebPValidateConfig(&cfg)) {
+    ik_set_err(e, err_cap, "invalid settings: method 0..6");
+    return -2;
+  }
 
   WebPAnimEncoder *enc = WebPAnimEncoderNew(w, h, &eo);
   if (!enc) {

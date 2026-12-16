@@ -33,6 +33,10 @@ typedef _EncodeNative =
       ffi.Int32, // pixelFormat
       ffi.Int32, // subsampling
       ffi.Int32, // quality
+      ffi.Int32, // lossless (-1 = by subsampling)
+      ffi.Int32, // method
+      ffi.Int32, // sharpYuv
+      ffi.Int32, // nearLossless
       ffi.Pointer<ffi.Pointer<ffi.Uint8>>, // out**
       ffi.Pointer<ffi.Int64>, // out_len
       ffi.Pointer<ffi.Uint8>,
@@ -51,6 +55,8 @@ typedef _TransformNative =
       ffi.Pointer<ffi.Pointer<ffi.Uint8>>, // out**
       ffi.Pointer<ffi.Int64>, // out_len
       ffi.Int32, // flags (игнорим/проходим)
+      ffi.Int32,
+      ffi.Int32, // method, sharpYuv
       ffi.Pointer<ffi.Uint8>,
       ffi.Int32, // err, errCap
     );
@@ -93,6 +99,10 @@ external int _ik_webp_encode_from_pixels_ex(
   int pixelFormat,
   int subsampling,
   int quality,
+  int lossless,
+  int method,
+  int sharpYuv,
+  int nearLossless,
   ffi.Pointer<ffi.Pointer<ffi.Uint8>> out,
   ffi.Pointer<ffi.Int64> outLen,
   ffi.Pointer<ffi.Uint8> err,
@@ -112,6 +122,8 @@ external int _ik_webp_transform_simple(
   ffi.Pointer<ffi.Pointer<ffi.Uint8>> out,
   ffi.Pointer<ffi.Int64> outLen,
   int flags,
+  int method,
+  int sharpYuv,
   ffi.Pointer<ffi.Uint8> err,
   int errCap,
 );
@@ -161,6 +173,8 @@ external int _ik_webp_anim_decode(
     ffi.Int32,
     ffi.Int32,
     ffi.Int32,
+    ffi.Int32,
+    ffi.Int32,
     ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
     ffi.Pointer<ffi.Int64>,
     ffi.Pointer<ffi.Uint8>,
@@ -176,6 +190,8 @@ external int _ik_webp_anim_encode(
   int loopCount,
   int quality,
   int lossless,
+  int method,
+  int sharpYuv,
   ffi.Pointer<ffi.Pointer<ffi.Uint8>> out,
   ffi.Pointer<ffi.Int64> outLen,
   ffi.Pointer<ffi.Uint8> err,

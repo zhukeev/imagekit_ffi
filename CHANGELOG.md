@@ -10,6 +10,7 @@
   * **Animated WebP** — `WebpKit.decodeAnimation` / `encodeAnimation`.
   * Animated codecs share `AnimatedCodec`, `ImageAnimation` and `AnimationFrame`; `loopCount` is total plays (0 = forever).
 * **Feature (JPEG):** `TurboJpeg.decodeScaled` decodes a JPEG straight to 1/2, 1/4 or 1/8 of its width and height (`JpegScale`) and returns the pixels with their size. The full-size picture is never built, so a thumbnail of a 12 MP photo needs 0.75 MB at 1/8 instead of 48 MB, and decoding takes 10–40 % less time (reading the compressed data, most of the work, is the same at any scale). `JpegScale.atLeast` picks the strongest reduction that still leaves a wanted size.
+* **Feature (WebP):** `WebpKit` takes encoder settings in its constructor, for `encode`, `encodeAnimation` and the re-encode in `transform`. `method` (0–6, default 4 as before): on photographs 2 takes half the time for about 7 % larger files at equal quality, 0 a third of the time for about 20 %, 6 twice the time for 1–3 % less. `sharpYuv` (lossy): libwebp's sharp RGB → YUV conversion, which keeps the colour of thin coloured detail at 1.5 times the encoding time. `nearLossless` (lossless, 0–100): 60 gives about 63 % of the exact size with no sample changed by more than 2; below 100 the colour under fully transparent pixels is not kept. `lossless`: `true` or `false` picks the mode whatever `subsampling` says. `transform` used to set the sharp-YUV flag where it had no effect; it and lossy animation frames now follow `sharpYuv`. See "WebP Encode Settings" in the README.
 * **Feature:** `ImageFormat.detect(bytes)` recognises every supported format and `ImageFormat.codec()` returns a codec for it. `ImageCodecs.forBytes` (JPEG/PNG only) is deprecated.
 * **Fix (PNG):** Encoding BGR(A), ABGR, ARGB and the X formats wrote the bytes as RGB(A) (4-byte X formats were read as 3-byte RGB). Decoding to XRGB/XBGR returned RGBX/BGRX.
 * **Fix (WebP):** `decode` of an animated file failed; it now returns the first frame. Encoding XRGB/XBGR was rejected; decoding to ABGR and the X formats returned RGBA order. Gray output is now full-range luma like the other codecs (it was WebP's limited-range Y plane).
@@ -35,7 +36,7 @@
 * **Fix (macOS/iOS):** The CMake deployment target keeps the minor version (for example `10.15`) instead of rounding down to `.0`.
 * **Fix (Windows):** `vcvarsall.bat` runs inside the hooks' restricted environment. Its arguments are no longer quoted, and the variables it needs (`COMSPEC`, `PATHEXT`, `ProgramFiles*`) are restored.
 * **Removed:** The unused `loadImageKitLib` helper. Libraries are loaded through native assets (`@Native`).
-* **Tooling:** CI runs format, analyze, pana and tests on Linux, macOS and Windows. Version tags publish to pub.dev automatically. `benchmark/codec_benchmark.dart` measures encode/decode throughput.
+* **Tooling:** CI runs format, analyze, pana and tests on Linux, macOS and Windows. Version tags publish to pub.dev automatically. `benchmark/codec_benchmark.dart` measures encode/decode throughput, with WebP at methods 4, 2 and 0 and JPEG decoding at each scale.
 
 ## 0.0.8
 

@@ -35,6 +35,8 @@ void main(List<String> args) {
     'imagekit jpeg q90': TurboJpeg(),
     'imagekit png': PngKit(),
     'imagekit webp q90': WebpKit(),
+    'imagekit webp q90 m2': WebpKit(method: 2),
+    'imagekit webp q90 m0': WebpKit(method: 0),
     'imagekit qoi': QoiCodec(),
     'imagekit bmp': BmpCodec(),
     'imagekit tiff deflate': TiffCodec(),

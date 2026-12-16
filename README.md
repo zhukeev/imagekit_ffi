@@ -26,6 +26,7 @@ Encode and decode **JPEG**, **PNG**, **WebP**, **GIF**, **AVIF**, **JPEG XL**, *
   - Read header
   - Decode → RGB(A)/BGR(A)/GRAY
   - Encode lossy (4:2:0) or lossless (`Subsampling.s444`)
+  - Encoder settings: `method` (speed against file size), `sharpYuv`, `nearLossless`
   - Pixel-domain transforms (rotate/flip/crop) with re-encode
 
 - **GIF (giflib):** decode (disposal and transparency composited) and encode, including animation. Exact palette for ≤ 256 colours, median-cut quantisation otherwise.
@@ -121,6 +122,10 @@ final webpOut = webp.encode(
   subsampling: Subsampling.y420, // lossy 4:2:0; Subsampling.s444 is lossless and ignores quality
   quality: 90,
 );
+
+// WebP encoder settings are set on the codec:
+final fastWebp = WebpKit(method: 2); // half the encoding time, files about 7 % larger
+final nearWebp = WebpKit(lossless: true, nearLossless: 60); // ~63 % of the lossless size
 ```
 
 More formats:
@@ -221,6 +226,42 @@ What to expect, and how to change it:
 - Files coded with Huffman or RLE decode 10–20 % slower than deflate ones. For a file that is written once and read many times, pass `strategy: PngStrategy.deflate`; the level is still chosen for you.
 - For the smallest file, pass `compressionLevel: 9`. For zlib's default, pass `compressionLevel: 6`. An explicit level is written exactly as libpng writes it, with nothing sampled.
 - Measure on your own pictures with `dart run benchmark/png_settings.dart path/to/image.png`.
+
+---
+
+## WebP Encode Settings
+
+`WebpKit` takes the encoder settings that `quality` does not cover in its constructor. They apply to `encode`, `encodeAnimation` and the re-encode in `transform`.
+
+- **`method`**, 0 to 6, default 4 (libwebp's own). Lower is faster and gives a larger file for the same quality. Measured with libwebp 1.6.0 on the 24 Kodak photographs (768×512) at qualities 40 to 95, on an Apple M-series laptop, against method 4:
+
+  | `method` | Encoding time | File size at equal PSNR | File size at equal SSIM | Speed at quality 90 |
+  |---:|---:|---:|---:|---:|
+  | 0 | ×0.30 | +18 % | +24 % | 40 MP/s |
+  | 1 | ×0.37 | +11 % | +17 % | 31 MP/s |
+  | 2 | ×0.49 | +7 % | +7 % | 29 MP/s |
+  | 3 | ×1.00 | 0 % | 0 % | 15 MP/s |
+  | 4 (default) | ×1.00 | 0 % | 0 % | 15 MP/s |
+  | 5 | ×1.11 | 0 % | +2 % | 13 MP/s |
+  | 6 | ×2.02 | −3 % | −1 % | 6.6 MP/s |
+
+  For speed, take `method: 2`: half the time for about 7 % more bytes. A 12 MP picture at quality 90 takes 0.77 s at method 4, 0.42 s at method 2 and 0.31 s at method 0. Method 3 is the same as 4, and 5 costs time for nothing. The default stays at 4 because the faster methods pay in file size, which is what a lossy format is chosen for.
+
+  For lossless files, method 0 is six times faster (17 against 2.6 MP/s) for 9 % more bytes; 1 and 2 take 62 % and 76 % of the time for 2 % and 1 % more.
+- **`sharpYuv`**, lossy only, default off. Converts RGB to YUV 4:2:0 with libwebp's sharp filter in place of plain averaging, so thin coloured lines and the edges between saturated colours keep their colour. On the photographs: 1.5 times the encoding time, files 2 % larger, PSNR 0.2 dB higher. It earns its cost on coloured text and line art, not on photographs.
+- **`nearLossless`**, lossless only, 0 to 100, default 100 (exact). Lower values let the encoder change a sample by a small amount where that helps compression. On the photographs, against the exact file:
+
+  | `nearLossless` | File size | Largest change of a sample |
+  |---:|---:|---:|
+  | 100 | 100 % | 0 |
+  | 80 | 75 % | 1 |
+  | 60 | 63 % | 2 |
+  | 40 | 58 % | 4 |
+  | 20 | 56 % | 8 |
+  | 0 | 56 % | 16 |
+
+  It is meant for photographs: on flat graphics the file can come out larger than the exact one. Below 100 the colour under fully transparent pixels is not kept. It does not apply to animation.
+- **`lossless`**: `true` or `false` picks the mode whatever `subsampling` says. Left out, `Subsampling.s444` means lossless and anything else lossy, as before.
 
 ---
 
@@ -420,6 +461,7 @@ hooks:
 - Decode and encode results are returned without copying: they wrap native memory that is freed when the list is garbage collected.
 - PNG picks its zlib level and strategy from the picture: see [PNG Encode Settings](#png-encode-settings). Avoid `compressionLevel: 9` unless size matters most: it is many times slower for a few percent.
 - Measure on your own images with `dart run benchmark/codec_benchmark.dart path/to/image.png`.
+- WebP `method: 2` halves the encoding time for about 7 % larger files: see [WebP Encode Settings](#webp-encode-settings).
 - For a thumbnail of a JPEG, use `decodeScaled` instead of decoding at full size: the result is 4, 16 or 64 times smaller in memory and comes 10–40 % sooner. Reading the compressed data takes most of the time and is the same at any scale, so the gain is in memory first.
 - Prefer JPEG YUV420 planar APIs for camera pipelines.
 - Tune JPEG `flags` (`fastDct`/`accurateDct`) to match your quality/speed needs.

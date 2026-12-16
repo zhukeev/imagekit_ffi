@@ -10,10 +10,10 @@
 //       * transform(webpBytes, op, options, cropX/Y/W/H, flags) -> Uint8List
 //
 // Notes:
-//   - Lossy WebP only supports chroma subsampling 4:2:0. We coerce s422 to s420.
-//   - 4:4:4 (no subsampling) means lossless.
+//   - Lossy WebP is always 4:2:0, whatever `subsampling` says.
+//   - 4:4:4 (no subsampling) means lossless, unless `WebpKit.lossless` is set.
 //   - `flags` currently unused but kept for API symmetry.
-//   - Returned buffers are copied into Dart and freed via `ik_webp_free()`.
+//   - Returned buffers wrap native memory, freed by a finalizer.
 //
 // Errors throw `ImageKitException(code, message)`.
 
@@ -27,9 +27,58 @@ import 'package:imagekit_ffi/src/core/imagekit_core.dart';
 
 part 'bindings.dart';
 
+/// WebP codec (libwebp): lossy and lossless stills, and animation.
+///
+/// The constructor takes the encoder settings that `quality` does not
+/// cover. They apply to [encode], [encodeAnimation] and the re-encode in
+/// [transform]; decoding has none.
 final class WebpKit extends ImageCodec
     with FfiHelpers, AnimationFfi
     implements AnimatedCodec {
+  /// The glue's `IK_WEBP_LOSSLESS_BY_SUBSAMPLING`.
+  static const int _losslessBySubsampling = -1;
+
+  /// Encoder effort, 0 (fastest) to 6 (slowest, smallest file). Default 4,
+  /// libwebp's own. For lossy and for lossless encoding.
+  ///
+  /// On photographs, 2 takes half the time of 4 and gives files about 7 %
+  /// larger at the same quality; 0 takes a third of the time for about 20 %.
+  /// 6 takes twice the time for 1–3 % less.
+  final int method;
+
+  /// Lossy only. Converts RGB to YUV 4:2:0 with libwebp's sharp filter in
+  /// place of plain averaging: thin coloured lines and the edges between
+  /// saturated colours keep their colour. Slower, and the file is a little
+  /// larger. Default off, as in libwebp.
+  final bool sharpYuv;
+
+  /// Lossless only. 100 (default) keeps every pixel. Lower values let the
+  /// encoder change pixel values slightly where that makes them compress
+  /// better: by up to 1 from 80, 2 from 60, 4 from 40, 8 from 20 and 16
+  /// below that. The file is smaller and no longer exact, and the colour
+  /// under fully transparent pixels is not kept. Not used for animation.
+  ///
+  /// Meant for photographs, where 60 gives about 63 % of the exact size. On
+  /// flat graphics the file can come out larger than the exact one.
+  final int nearLossless;
+
+  /// Whether [encode] writes a lossless file. Left as `null` it follows the
+  /// `subsampling` passed to [encode]: [Subsampling.s444] is lossless,
+  /// anything else is lossy. [encodeAnimation] has its own `lossless`
+  /// argument and [transform] keeps the mode of its source.
+  final bool? lossless;
+
+  /// Throws [RangeError] unless [method] is 0..6 and [nearLossless] 0..100.
+  WebpKit({
+    this.method = 4,
+    this.sharpYuv = false,
+    this.nearLossless = 100,
+    this.lossless,
+  }) {
+    RangeError.checkValueInInterval(method, 0, 6, 'method');
+    RangeError.checkValueInInterval(nearLossless, 0, 100, 'nearLossless');
+  }
+
   /// Decodes an animated WebP (a still WebP gives one frame). Frames are
   /// composited onto the canvas.
   @override
@@ -53,7 +102,8 @@ final class WebpKit extends ImageCodec
   );
 
   /// Encodes an animated WebP. [quality] 0–100 for lossy frames; with
-  /// [lossless] every frame is lossless and [quality] is ignored.
+  /// [lossless] every frame is lossless and [quality] is ignored. [method]
+  /// and, for lossy frames, [sharpYuv] apply as they do to [encode].
   @override
   Uint8List encodeAnimation(
     ImageAnimation animation, {
@@ -74,6 +124,8 @@ final class WebpKit extends ImageCodec
         animation.loopCount,
         quality,
         lossless ? 1 : 0,
+        method,
+        sharpYuv ? 1 : 0,
         out,
         outLen,
         err,
@@ -170,10 +222,12 @@ final class WebpKit extends ImageCodec
 
   /// Encodes pixels to WebP.
   ///
-  /// [subsampling] picks the mode. [Subsampling.s444] is lossless: decoding
-  /// gives back exactly the pixels that went in, alpha and the colour under
-  /// transparent pixels included, and [quality] is ignored. Anything else is
-  /// lossy 4:2:0 at [quality] 0–100.
+  /// [subsampling] picks the mode unless [lossless] is set.
+  /// [Subsampling.s444] is lossless: decoding gives back exactly the pixels
+  /// that went in, alpha and the colour under transparent pixels included,
+  /// and [quality] is ignored. Anything else is lossy 4:2:0 at [quality]
+  /// 0–100. [method], [sharpYuv] and [nearLossless] apply as described on
+  /// them.
   @override
   Uint8List encode(
     Uint8List pixels,
@@ -187,11 +241,6 @@ final class WebpKit extends ImageCodec
   }) {
     if (quality < 0 || quality > 100) {
       throw ArgumentError.value(quality, 'quality', 'Expected 0..100');
-    }
-
-    // lossy WebP supports only 4:2:0 — coerce s422 -> s420.
-    if (subsampling == Subsampling.s422) {
-      subsampling = Subsampling.y420;
     }
 
     final pitch = checkEncodeArgs(
@@ -214,8 +263,16 @@ final class WebpKit extends ImageCodec
         pitch,
         height,
         pixelFormat.value,
-        subsampling.value, // s444 => lossless in the C glue
+        subsampling.value,
         quality,
+        switch (lossless) {
+          null => _losslessBySubsampling,
+          true => 1,
+          false => 0,
+        },
+        method,
+        sharpYuv ? 1 : 0,
+        nearLossless,
         outPtr,
         outLen,
         err,
@@ -262,6 +319,8 @@ final class WebpKit extends ImageCodec
         outPtr,
         outLen,
         flags,
+        method,
+        sharpYuv ? 1 : 0,
         err,
         errCap,
       );
