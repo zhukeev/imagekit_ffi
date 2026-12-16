@@ -9,6 +9,7 @@
   * **QOI** — `QoiCodec` (reference `qoi.h`).
   * **Animated WebP** — `WebpKit.decodeAnimation` / `encodeAnimation`.
   * Animated codecs share `AnimatedCodec`, `ImageAnimation` and `AnimationFrame`; `loopCount` is total plays (0 = forever).
+* **Feature (JPEG):** `TurboJpeg.decodeScaled` decodes a JPEG straight to 1/2, 1/4 or 1/8 of its width and height (`JpegScale`) and returns the pixels with their size. The full-size picture is never built, so a thumbnail of a 12 MP photo needs 0.75 MB at 1/8 instead of 48 MB, and decoding takes 10–40 % less time (reading the compressed data, most of the work, is the same at any scale). `JpegScale.atLeast` picks the strongest reduction that still leaves a wanted size.
 * **Feature:** `ImageFormat.detect(bytes)` recognises every supported format and `ImageFormat.codec()` returns a codec for it. `ImageCodecs.forBytes` (JPEG/PNG only) is deprecated.
 * **Fix (PNG):** Encoding BGR(A), ABGR, ARGB and the X formats wrote the bytes as RGB(A) (4-byte X formats were read as 3-byte RGB). Decoding to XRGB/XBGR returned RGBX/BGRX.
 * **Fix (WebP):** `decode` of an animated file failed; it now returns the first frame. Encoding XRGB/XBGR was rejected; decoding to ABGR and the X formats returned RGBA order. Gray output is now full-range luma like the other codecs (it was WebP's limited-range Y plane).

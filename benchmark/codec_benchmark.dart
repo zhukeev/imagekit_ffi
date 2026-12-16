@@ -71,6 +71,20 @@ void main(List<String> args) {
     final dec = _measure(() => decode(encoded));
     _row(name, megapixels, enc, dec, encoded.length);
   }
+
+  // A JPEG decoded straight to a fraction of its size, as for a thumbnail.
+  // Megapixels are those of the full picture.
+  print('\n${'jpeg decoded at'.padRight(22)}${'decode MP/s'.padLeft(12)}');
+  final tj = TurboJpeg();
+  final jpeg = tj.encode(rgba, width, height, quality: 90);
+  for (final scale in JpegScale.values) {
+    final dec = _measure(() => tj.decodeScaled(jpeg, scale: scale));
+    final r = tj.decodeScaled(jpeg, scale: scale);
+    print(
+      '${'1/${scale.denominator} (${r.width}x${r.height})'.padRight(22)}'
+      '${(megapixels / dec).toStringAsFixed(1).padLeft(12)}',
+    );
+  }
 }
 
 /// Median seconds per run after a warm-up; runs for at least ~1 s.

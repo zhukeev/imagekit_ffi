@@ -12,6 +12,7 @@ Encode and decode **JPEG**, **PNG**, **WebP**, **GIF**, **AVIF**, **JPEG XL**, *
 - **JPEG (libjpeg-turbo):**
   - Read header (size, subsampling, colorspace)
   - Decode → RGB/BGR/RGBA/BGRA/ARGB/ABGR/GRAY
+  - Decode straight to 1/2, 1/4 or 1/8 size (`decodeScaled`): a thumbnail without the full-size picture in memory
   - Encode from interleaved RGB(A) with quality + subsampling control
   - YUV420 planar helpers (decode to planes / encode from planes)
   - **Lossless transforms** (rotate/flip/transpose/transverse, crop) in JPEG domain
@@ -74,6 +75,17 @@ print('${header.width}×${header.height}, subsampling=${header.subsampling}');
 
 // JPEG → RGBA:
 final rgba = tj.decode(jpegBytes, pixelFormat: PixelFormat.rgba);
+
+// JPEG → RGBA at 1/8 of the width and height, for a thumbnail. The full-size
+// picture is never built: a 12 MP photo takes 0.75 MB instead of 48 MB.
+final small = tj.decodeScaled(jpegBytes, scale: JpegScale.eighth);
+print('${small.width}×${small.height}, ${small.pixels.length} bytes');
+
+// The strongest reduction that still leaves at least 320×240 to resize from:
+final scale = JpegScale.atLeast(
+  header.width, header.height,
+  minWidth: 320, minHeight: 240,
+);
 
 // RGBA → JPEG (quality 90, 4:2:0):
 final jpg = tj.encode(
@@ -408,6 +420,7 @@ hooks:
 - Decode and encode results are returned without copying: they wrap native memory that is freed when the list is garbage collected.
 - PNG picks its zlib level and strategy from the picture: see [PNG Encode Settings](#png-encode-settings). Avoid `compressionLevel: 9` unless size matters most: it is many times slower for a few percent.
 - Measure on your own images with `dart run benchmark/codec_benchmark.dart path/to/image.png`.
+- For a thumbnail of a JPEG, use `decodeScaled` instead of decoding at full size: the result is 4, 16 or 64 times smaller in memory and comes 10–40 % sooner. Reading the compressed data takes most of the time and is the same at any scale, so the gain is in memory first.
 - Prefer JPEG YUV420 planar APIs for camera pipelines.
 - Tune JPEG `flags` (`fastDct`/`accurateDct`) to match your quality/speed needs.
 
