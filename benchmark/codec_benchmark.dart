@@ -1,7 +1,9 @@
 // Encode/decode throughput for each codec, with package:image (pure Dart) as
 // a reference.
 //
-//   dart run benchmark/codec_benchmark.dart [image.png|image.jpg]
+//   dart run benchmark/codec_benchmark.dart [image.png|image.jpg] [section...]
+//
+// Sections: codecs, jpeg-scale, operations, transform. All of them by default.
 //
 // Defaults to example/image.png (a real photo: synthetic gradients and noise
 // favour different PNG filters than real images do). Throughput is megapixels per second of the uncompressed image. Run it on an
@@ -25,10 +27,21 @@ void main(List<String> args) {
   final width = header.width, height = header.height;
   final rgba = reader.decode(source);
   final megapixels = width * height / 1e6;
+  final sections = args.skip(1).toSet();
+  bool wanted(String section) => sections.isEmpty || sections.contains(section);
 
   print(
-    'Image: $path, ${width}x$height RGBA (${megapixels.toStringAsFixed(2)} MP)\n',
+    'Image: $path, ${width}x$height RGBA (${megapixels.toStringAsFixed(2)} MP)',
   );
+  if (wanted('codecs')) _codecs(rgba, width, height);
+  if (wanted('jpeg-scale')) _jpegScale(rgba, width, height);
+  if (wanted('operations')) _operations(rgba, width, height);
+  if (wanted('transform')) _transform(rgba, width, height);
+}
+
+void _codecs(Uint8List rgba, int width, int height) {
+  final megapixels = width * height / 1e6;
+  print('');
   print(
     '${'codec'.padRight(22)}${'encode MP/s'.padLeft(12)}'
     '${'decode MP/s'.padLeft(13)}${'size KB'.padLeft(10)}',
@@ -76,9 +89,12 @@ void main(List<String> args) {
     final dec = _measure(() => decode(encoded));
     _row(name, megapixels, enc, dec, encoded.length);
   }
+}
 
-  // A JPEG decoded straight to a fraction of its size, as for a thumbnail.
-  // Megapixels are those of the full picture.
+/// A JPEG decoded straight to a fraction of its size, as for a thumbnail.
+/// Megapixels are those of the full picture.
+void _jpegScale(Uint8List rgba, int width, int height) {
+  final megapixels = width * height / 1e6;
   print('\n${'jpeg decoded at'.padRight(22)}${'decode MP/s'.padLeft(12)}');
   final tj = TurboJpeg();
   final jpeg = tj.encode(rgba, width, height, quality: 90);
@@ -90,14 +106,40 @@ void main(List<String> args) {
       '${(megapixels / dec).toStringAsFixed(1).padLeft(12)}',
     );
   }
+}
 
-  _operations(rgba, width, height, image);
+/// `transform` of each codec: decode, rotate by 90 degrees, encode again
+/// (JPEG rotates its coefficients instead and decodes nothing).
+void _transform(Uint8List rgba, int width, int height) {
+  print('\n${'transform rot90'.padRight(38)}${'ms'.padLeft(9)}');
+  final codecs = <String, ImageCodec>{
+    'jpeg (lossless)': TurboJpeg(),
+    'png': PngKit(),
+    'webp q90': WebpKit(),
+    'qoi': QoiCodec(),
+    'bmp': BmpCodec(),
+  };
+  for (final MapEntry(key: name, value: codec) in codecs.entries) {
+    final encoded = codec.encode(rgba, width, height, quality: 90);
+    final seconds = _measure(
+      () => codec.transform(encoded, op: TransformOp.rot90),
+    );
+    print(
+      '${name.padRight(38)}${(seconds * 1e3).toStringAsFixed(1).padLeft(9)}',
+    );
+  }
 }
 
 /// Rotate, flip and resize on the decoded picture: through the `Uint8List`
 /// API, on native buffers, and in package:image (pure Dart) as a reference.
-void _operations(Uint8List rgba, int width, int height, img.Image image) {
+void _operations(Uint8List rgba, int width, int height) {
   final megapixels = width * height / 1e6;
+  final image = img.Image.fromBytes(
+    width: width,
+    height: height,
+    bytes: rgba.buffer,
+    numChannels: 4,
+  );
   print('\n${'operation'.padRight(38)}${'ms'.padLeft(9)}${'MP/s'.padLeft(9)}');
   void row(String name, void Function() body) {
     final seconds = _measure(body);

@@ -1,4 +1,5 @@
 #include "ik_png.h"
+#include "../common/ik_geometry.h"
 #include "../common/ik_pixel.h"
 #include <png.h>
 #include <zlib.h> /* Z_* strategies */
@@ -194,148 +195,7 @@ static void swizzle_to_rgba(const uint8_t *src, uint8_t *dst_rgba, int pf, int p
   }
 }
 
-/* Basic pixel transforms on RGBA buffer. All in-place where possible. */
-
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
-
-static void flip_h_rgba(uint8_t *rgba, int w, int h)
-{
-  const int stride = w * 4;
-  for (int y = 0; y < h; ++y)
-  {
-    uint8_t *row = rgba + y * stride;
-    for (int x = 0; x < w / 2; ++x)
-    {
-      uint8_t *a = row + 4 * x;
-      uint8_t *b = row + 4 * (w - 1 - x);
-      for (int c = 0; c < 4; ++c)
-      {
-        uint8_t t = a[c];
-        a[c] = b[c];
-        b[c] = t;
-      }
-    }
-  }
-}
-
-static void flip_v_rgba(uint8_t *rgba, int w, int h)
-{
-  const int stride = w * 4;
-  for (int y = 0; y < h / 2; ++y)
-  {
-    uint8_t *a = rgba + y * stride;
-    uint8_t *b = rgba + (h - 1 - y) * stride;
-    for (int i = 0; i < stride; ++i)
-    {
-      uint8_t t = a[i];
-      a[i] = b[i];
-      b[i] = t;
-    }
-  }
-}
-
-static void transpose_rgba(uint8_t *rgba, int w, int h, uint8_t **out, int *outw, int *outh)
-{
-  uint8_t *dst = (uint8_t *)malloc((size_t)w * h * 4);
-  if (!dst)
-  {
-    *out = NULL;
-    return;
-  }
-  for (int y = 0; y < h; ++y)
-  {
-    for (int x = 0; x < w; ++x)
-    {
-      uint8_t *s = rgba + 4 * (y * w + x);
-      uint8_t *d = dst + 4 * (x * h + y);
-      d[0] = s[0];
-      d[1] = s[1];
-      d[2] = s[2];
-      d[3] = s[3];
-    }
-  }
-  *out = dst;
-  *outw = h;
-  *outh = w;
-}
-
-static void rotate90_rgba(uint8_t *rgba, int w, int h, uint8_t **out, int *outw, int *outh)
-{
-  /* rot90 = transpose + H flip on the transposed image */
-  uint8_t *t = NULL;
-  int tw = 0, th = 0;
-  transpose_rgba(rgba, w, h, &t, &tw, &th);
-  if (!t)
-  {
-    *out = NULL;
-    return;
-  }
-  flip_h_rgba(t, tw, th);
-  *out = t;
-  *outw = tw;
-  *outh = th;
-}
-
-static void rotate270_rgba(uint8_t *rgba, int w, int h, uint8_t **out, int *outw, int *outh)
-{
-  uint8_t *t = NULL;
-  int tw = 0, th = 0;
-  transpose_rgba(rgba, w, h, &t, &tw, &th);
-  if (!t)
-  {
-    *out = NULL;
-    return;
-  }
-  flip_v_rgba(t, tw, th);
-  *out = t;
-  *outw = tw;
-  *outh = th;
-}
-
-static void rotate180_rgba(uint8_t *rgba, int w, int h)
-{
-  flip_h_rgba(rgba, w, h);
-  flip_v_rgba(rgba, w, h);
-}
-
-static uint8_t *crop_rgba(uint8_t *rgba, int w, int h, int x, int y, int cw, int ch, int *outw, int *outh)
-{
-  x = clampi(x, 0, w);
-  y = clampi(y, 0, h);
-  cw = clampi(cw, 0, w - x);
-  ch = clampi(ch, 0, h - y);
-  if (cw <= 0 || ch <= 0)
-  {
-    *outw = *outh = 0;
-    return NULL;
-  }
-  uint8_t *dst = (uint8_t *)malloc((size_t)cw * ch * 4);
-  if (!dst)
-  {
-    *outw = *outh = 0;
-    return NULL;
-  }
-  for (int row = 0; row < ch; ++row)
-  {
-    memcpy(dst + row * cw * 4, rgba + ((y + row) * w + x) * 4, (size_t)cw * 4);
-  }
-  *outw = cw;
-  *outh = ch;
-  return dst;
-}
-
-/* Optional grayscale conversion (XformOptions.gray). */
-static void rgba_to_gray_inplace(uint8_t *rgba, int pixels)
-{
-  for (int i = 0; i < pixels; i++)
-  {
-    uint8_t r = rgba[4 * i + 0], g = rgba[4 * i + 1], b = rgba[4 * i + 2];
-    uint8_t y = (uint8_t)((299 * r + 587 * g + 114 * b) / 1000);
-    rgba[4 * i + 0] = y;
-    rgba[4 * i + 1] = y;
-    rgba[4 * i + 2] = y; /* keep alpha */
-  }
-}
 
 /* ================= version/info ================= */
 
@@ -888,99 +748,67 @@ int32_t ik_png_transform_simple(
     return -2;
   }
 
-  /* 2) Optional crop first if requested. */
+  /* 2) Optional crop first if requested: the rectangle is clamped to the
+        picture, and nothing left of it is an error. */
   if (options & (1 << 2) /* crop */)
   {
-    int nw = 0, nh = 0;
-    uint8_t *cr = crop_rgba(rgba, w, h, crop_x, crop_y, crop_w, crop_h, &nw, &nh);
-    free(rgba);
-    rgba = cr;
-    w = nw;
-    h = nh;
-    if (!rgba || w <= 0 || h <= 0)
+    const int x = clampi(crop_x, 0, w), y = clampi(crop_y, 0, h);
+    const int cw = clampi(crop_w, 0, w - x), ch = clampi(crop_h, 0, h - y);
+    if (cw <= 0 || ch <= 0)
     {
+      free(rgba);
       ik_set_err(err, err_len, "empty crop");
       return -4;
     }
+    uint8_t *cut = (uint8_t *)malloc((size_t)cw * (size_t)ch * 4);
+    if (!cut)
+    {
+      free(rgba);
+      ik_set_err(err, err_len, "oom");
+      return -3;
+    }
+    ik_geom_crop(rgba, (ptrdiff_t)w * 4, 4, x, y, cw, ch, cut, (ptrdiff_t)cw * 4);
+    free(rgba);
+    rgba = cut;
+    w = cw;
+    h = ch;
   }
 
-  /* 3) Transform op */
-  uint8_t *tmp = NULL;
-  int tw = 0, th = 0;
-  switch (op)
+  /* 3) Transform op (ik_geometry.h, shared with the other libraries). An
+        unknown op leaves the picture as it is. */
+  if (op >= IK_OP_HFLIP && op <= IK_OP_ROT270)
   {
-  case 0: /* none */
-    break;
-  case 1: /* hflip */
-    flip_h_rgba(rgba, w, h);
-    break;
-  case 2: /* vflip */
-    flip_v_rgba(rgba, w, h);
-    break;
-  case 3: /* transpose */
-    transpose_rgba(rgba, w, h, &tmp, &tw, &th);
-    if (!tmp)
+    if (ik_geom_swaps_sides(op))
     {
+      uint8_t *turned = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
+      if (!turned)
+      {
+        free(rgba);
+        ik_set_err(err, err_len, "oom");
+        return -3;
+      }
+      ik_geom_transform(rgba, w, h, (ptrdiff_t)w * 4, 4, op, turned, (ptrdiff_t)h * 4);
       free(rgba);
-      ik_set_err(err, err_len, "oom");
-      return -3;
+      rgba = turned;
+      const int side = w;
+      w = h;
+      h = side;
     }
-    free(rgba);
-    rgba = tmp;
-    w = tw;
-    h = th;
-    break;
-  case 4: /* transverse = transpose + both flips?  For simplicity use: transpose + rot180. */
-    transpose_rgba(rgba, w, h, &tmp, &tw, &th);
-    if (!tmp)
+    else
     {
-      free(rgba);
-      ik_set_err(err, err_len, "oom");
-      return -3;
+      ik_geom_transform_in_place(rgba, w, h, (ptrdiff_t)w * 4, 4, op);
     }
-    rotate180_rgba(tmp, tw, th);
-    free(rgba);
-    rgba = tmp;
-    w = tw;
-    h = th;
-    break;
-  case 5: /* rot90 */
-    rotate90_rgba(rgba, w, h, &tmp, &tw, &th);
-    if (!tmp)
-    {
-      free(rgba);
-      ik_set_err(err, err_len, "oom");
-      return -3;
-    }
-    free(rgba);
-    rgba = tmp;
-    w = tw;
-    h = th;
-    break;
-  case 6: /* rot180 */
-    rotate180_rgba(rgba, w, h);
-    break;
-  case 7: /* rot270 */
-    rotate270_rgba(rgba, w, h, &tmp, &tw, &th);
-    if (!tmp)
-    {
-      free(rgba);
-      ik_set_err(err, err_len, "oom");
-      return -3;
-    }
-    free(rgba);
-    rgba = tmp;
-    w = tw;
-    h = th;
-    break;
-  default: /* unknown op */
-    break;
   }
 
-  /* 4) Optional grayscale */
+  /* 4) Optional grayscale: BT.601 luma, as everywhere else; alpha stays. */
   if (options & (1 << 3) /* gray */)
   {
-    rgba_to_gray_inplace(rgba, w * h);
+    const size_t pixels = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < pixels; ++i)
+    {
+      uint8_t *px = rgba + 4 * i;
+      px[0] = px[1] = px[2] = ik_luma(px[0], px[1], px[2]);
+    }
   }
 
   /* 5) Encode from RGBA, once, with the level and strategy chosen from the

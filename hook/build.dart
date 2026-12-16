@@ -110,6 +110,7 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
       'native/ops/ik_ops.h',
       'native/ops/third_party/stb_image_resize2.h',
       'native/common/ik_pixel.h',
+      'native/common/ik_geometry.h',
     ],
     flags: [
       // The resizer gives the same pixels on every platform only when a
