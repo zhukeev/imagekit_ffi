@@ -70,6 +70,16 @@ jobs:
       - name: Run example
         run: dart run example/main.dart
 
+  ops-harness:
+    name: Pixel operations under sanitizers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # native/ops against per-pixel reference loops, under AddressSanitizer
+      # and UBSan, then its timings on this runner.
+      - run: tool/ops_harness/run.sh
+
   cross-build:
     name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
