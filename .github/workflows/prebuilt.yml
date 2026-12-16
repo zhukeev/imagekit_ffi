@@ -54,8 +54,8 @@ jobs:
           - { target: apple, args: 'ios arm64; ios arm64 sim; ios x64 sim; macos arm64; macos x64', os: macos-latest }
           # An old glibc, so that the libraries load on old distributions:
           # 2.34, the oldest the Dart SDK for arm64 runs on.
-          - { target: linux-x64, args: linux x64, os: ubuntu-latest, container: 'almalinux:9' }
-          - { target: linux-arm64, args: linux arm64, os: ubuntu-24.04-arm, container: 'almalinux:9' }
+          - { target: linux-x64, args: linux x64, os: ubuntu-latest, container: 'quay.io/almalinuxorg/almalinux:9' }
+          - { target: linux-arm64, args: linux arm64, os: ubuntu-24.04-arm, container: 'quay.io/almalinuxorg/almalinux:9' }
           - { target: windows-x64, args: windows x64, os: windows-latest }
     steps:
       - name: Install build tools (AlmaLinux)
