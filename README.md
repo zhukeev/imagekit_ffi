@@ -291,7 +291,7 @@ Each library (`turbo_jpeg`, `libpng`, `webp`) accepts a `source` map:
           enabled: true
           source:
             download:
-              url: "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.4.0.tar.gz"
+              url: "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz"
   ```
 
 - **Vendored (use a local checkout in your repo)**
@@ -357,8 +357,8 @@ hooks:
       webp:
         source:
           download:
-            url: "https://mirror.example.com/libwebp-1.4.0.tar.gz"
-            sha256: "61f873ec69e3be1b99535634340d5bde750b2e4447caa1db9f61be3fd49ab1e5"
+            url: "https://mirror.example.com/libwebp-1.6.0.tar.gz"
+            sha256: "e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564"
       turbo_jpeg:
         version: "3.1.1"
         tarball_uri: "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.1/libjpeg-turbo-3.1.1.tar.gz"

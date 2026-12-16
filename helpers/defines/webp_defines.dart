@@ -2,11 +2,11 @@ import 'package:hooks/hooks.dart';
 
 import 'defines.dart';
 
-const _kDefaultWebpVersion = '1.4.0';
+const _kDefaultWebpVersion = '1.6.0';
 
-/// SHA-256 of libwebp-1.4.0.tar.gz (upstream release artifact).
+/// SHA-256 of libwebp-1.6.0.tar.gz (upstream release artifact).
 const _kPinnedWebpSha256 =
-    '61f873ec69e3be1b99535634340d5bde750b2e4447caa1db9f61be3fd49ab1e5';
+    'e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564';
 
 String _webpUrl(String v) =>
     'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-$v.tar.gz';

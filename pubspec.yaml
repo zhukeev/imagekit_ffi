@@ -14,7 +14,6 @@ dependencies:
   code_assets: ^2.2.0
   archive: ^4.0.7
   crypto: ^3.0.6
-  http: ^1.5.0
   path: ^1.9.1
   native_toolchain_c: ^0.19.6
 

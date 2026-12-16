@@ -30,7 +30,8 @@
 * **Security (PNG):** libpng 1.6.43 → 1.6.59. The releases in between fix memory-safety bugs in code this library runs on untrusted files: the simplified read and write API (CVE-2025-64720, CVE-2025-65018, CVE-2025-66293, CVE-2026-22801), palette handling, including the ARM Neon palette expansion (CVE-2026-33416, CVE-2026-33636), and compressed ancillary chunks (CVE-2026-46675).
 * **Security (JPEG, PNG):** Images of more than 2^28 pixels (268 MP, 1 GiB as RGBA) are refused from the header by `getHeader`, `decode` and `transform`, as the newer codecs already do. A header can declare 65535 × 65535 pixels in a file of a few bytes, and decoding allocated whatever it said. Encoding has the same limit, for WebP too.
 * **Security (JPEG, PNG, WebP):** `encode` checks its arguments before the native encoder sees them. A `pitchBytes` shorter than a row made the encoder read past the end of the pixel data; that and a size that is not positive now throw `ArgumentError`, as in the newer codecs.
-* **Deps:** `hooks` / `code_assets` ^2.2.0 and `native_toolchain_c` ^0.19.6.
+* **Deps:** libwebp 1.4.0 → 1.6.0. Lossy files are the same size at the same quality and encode 2–5 % faster (12 MP at quality 90: 787 → 770 ms). Lossless files are within 0.03 % at the same speed, except at methods 5 and 6, which now take 1.6 times as long for files 0.5 % smaller.
+* **Deps:** `hooks` / `code_assets` ^2.2.0 and `native_toolchain_c` ^0.19.6. The unused `http` dependency is removed.
 * **Fix (macOS/iOS):** The CMake deployment target keeps the minor version (for example `10.15`) instead of rounding down to `.0`.
 * **Fix (Windows):** `vcvarsall.bat` runs inside the hooks' restricted environment. Its arguments are no longer quoted, and the variables it needs (`COMSPEC`, `PATHEXT`, `ProgramFiles*`) are restored.
 * **Removed:** The unused `loadImageKitLib` helper. Libraries are loaded through native assets (`@Native`).
