@@ -90,7 +90,13 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          dart pub global run hottest 2>&1 | tee "$RUNNER_TEMP/hottest.log"
+          # On Windows hottest hands the build hooks "dart" without ".exe",
+          # which hooks_runner rejects: name the executable.
+          args=()
+          if [ "$RUNNER_OS" = Windows ]; then
+            args+=(--dart-binary="$DART_HOME\\bin\\dart.exe")
+          fi
+          dart pub global run hottest "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/hottest.log"
           if grep -qi flaky "$RUNNER_TEMP/hottest.log"; then
             echo "::error::hottest marked a test as flaky (passed only on a retry)"
             exit 1
