@@ -105,7 +105,7 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
     output,
     key: 'ops',
     assetName: 'src/ops/ops.dart',
-    sources: ['native/ops/ik_ops.c'],
+    sources: ['native/ops/ik_ops.c', 'native/ops/ik_orientation.c'],
     headers: [
       'native/ops/ik_ops.h',
       'native/ops/third_party/stb_image_resize2.h',

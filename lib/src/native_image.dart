@@ -96,13 +96,20 @@ final class NativeImage implements ffi.Finalizable {
   int _height;
   PixelFormat _format;
 
+  int _orientation;
+
   /// What `debugOutputFill` was when [_pixels] was allocated: whether guard
   /// bytes follow the buffer, and what they hold.
   int? _guardFill;
 
   /// Takes over [pixels], a buffer from `allocOutput` made in this call.
-  NativeImage._(this._pixels, this._width, this._height, this._format)
-    : _guardFill = debugOutputFill {
+  NativeImage._(
+    this._pixels,
+    this._width,
+    this._height,
+    this._format, [
+    this._orientation = 1,
+  ]) : _guardFill = debugOutputFill {
     _finalizer.attach(
       this,
       _pixels.cast(),
@@ -117,13 +124,22 @@ final class NativeImage implements ffi.Finalizable {
   /// names it. A JPEG gives an [PixelFormat.rgb] picture; every other format
   /// gives [PixelFormat.rgba].
   ///
+  /// A camera stores a photo as the sensor saw it and adds an EXIF tag that
+  /// says how to turn it. With [autoOrient], the default, a JPEG, PNG or WebP
+  /// that carries the tag is turned upright after decoding: [width] and
+  /// [height] are those of the picture as it is meant to be seen. With
+  /// `autoOrient: false` the pixels stay as stored and [orientation] holds
+  /// the tag. Encoding writes no tag, so a picture that is not turned here
+  /// comes out lying on its side.
+  ///
   /// [minWidth] and [minHeight] say how small a picture is enough, for when
   /// it is going to be shrunk anyway. A JPEG is then decoded at 1/2, 1/4 or
   /// 1/8 of its size, the smallest of them that is still at least that wide
   /// and that high: the full-size picture is never built, which saves most
   /// of the memory and part of the decoding time. The picture may come out
   /// larger than asked, so follow with [resize]. The other formats decode at
-  /// full size.
+  /// full size. With [autoOrient] the two are the size of the upright
+  /// picture.
   ///
   /// ```dart
   /// // A 4000×3000 photo is decoded at 1000×750.
@@ -136,6 +152,7 @@ final class NativeImage implements ffi.Finalizable {
   factory NativeImage.decode(
     Uint8List bytes, {
     ImageFormat? format,
+    bool autoOrient = true,
     int minWidth = 0,
     int minHeight = 0,
   }) {
@@ -156,19 +173,33 @@ final class NativeImage implements ffi.Finalizable {
     final data = cstr.malloc<ffi.Uint8>(bytes.length);
     try {
       data.asTypedList(bytes.length).setRange(0, bytes.length, bytes);
+      final orientation = opsExifOrientation(data, bytes.length);
+      // From 5 up the stored picture lies on its side: its width is the
+      // height of the upright one.
+      final onItsSide = autoOrient && orientation >= 5;
       final picture = codec.decodeNative(
         data,
         bytes.length,
         pixelFormat: pixelFormat,
-        minWidth: minWidth,
-        minHeight: minHeight,
+        minWidth: onItsSide ? minHeight : minWidth,
+        minHeight: onItsSide ? minWidth : minHeight,
       );
-      return NativeImage._(
+      final image = NativeImage._(
         picture.pixels,
         picture.width,
         picture.height,
         pixelFormat,
+        orientation,
       );
+      if (autoOrient) {
+        try {
+          image.autoOrient();
+        } catch (_) {
+          image.dispose();
+          rethrow;
+        }
+      }
+      return image;
     } finally {
       cstr.malloc.free(data);
     }
@@ -280,6 +311,28 @@ final class NativeImage implements ffi.Finalizable {
     return _format;
   }
 
+  /// How the pixels have to be turned to stand upright, as the EXIF
+  /// orientation tag counts it:
+  ///
+  /// | value | the pixels are                  | [autoOrient] does        |
+  /// |-------|---------------------------------|--------------------------|
+  /// | 1     | upright                         | nothing                  |
+  /// | 2     | mirrored left to right          | [flipHorizontal]         |
+  /// | 3     | upside down                     | [rotate180]              |
+  /// | 4     | mirrored top to bottom          | [flipVertical]           |
+  /// | 5     | transposed                      | [TransformOp.transpose]  |
+  /// | 6     | turned a quarter counterclockwise | [rotate90]             |
+  /// | 7     | transversed                     | [TransformOp.transverse] |
+  /// | 8     | turned a quarter clockwise      | [rotate270]              |
+  ///
+  /// It is 1 unless the picture was decoded with `autoOrient: false` from a
+  /// file that says otherwise. Only [autoOrient] changes it; [transform] and
+  /// the other operations leave it alone.
+  int get orientation {
+    _checkAlive();
+    return _orientation;
+  }
+
   /// Whether [dispose] was called. A disposed picture can only be asked
   /// this; everything else throws [StateError].
   bool get isDisposed => _pixels == ffi.nullptr;
@@ -357,6 +410,25 @@ final class NativeImage implements ffi.Finalizable {
         );
         _replace(out, _height, _width, _format);
     }
+    return this;
+  }
+
+  /// Turns the picture upright as its [orientation] says, and sets that
+  /// to 1. Does nothing to a picture that is upright already, which is every
+  /// picture that was not decoded with `autoOrient: false`.
+  NativeImage autoOrient() {
+    _checkAlive();
+    transform(switch (_orientation) {
+      2 => TransformOp.hflip,
+      3 => TransformOp.rot180,
+      4 => TransformOp.vflip,
+      5 => TransformOp.transpose,
+      6 => TransformOp.rot90,
+      7 => TransformOp.transverse,
+      8 => TransformOp.rot270,
+      _ => TransformOp.none,
+    });
+    _orientation = 1;
     return this;
   }
 
@@ -666,7 +738,7 @@ final class NativeImage implements ffi.Finalizable {
     out
         .asTypedList(_byteLength)
         .setRange(0, _byteLength, _pixels.asTypedList(_byteLength));
-    return NativeImage._(out, _width, _height, _format);
+    return NativeImage._(out, _width, _height, _format, _orientation);
   }
 
   /// Frees the pixels. Calling it again does nothing; anything else on a

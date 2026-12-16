@@ -183,3 +183,10 @@ external int opsIsOpaque(
   int stride,
   int pixelFormat,
 );
+
+/// The EXIF orientation, 1 to 8, of the JPEG, PNG or WebP file at [data];
+/// 1 when there is none or the file does not parse.
+@ffi.Native<ffi.Int32 Function(NativePixels, ffi.Int32)>(
+  symbol: 'ik_ops_exif_orientation',
+)
+external int opsExifOrientation(NativePixels data, int len);

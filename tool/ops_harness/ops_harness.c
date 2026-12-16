@@ -469,6 +469,192 @@ static void check_is_opaque(int w, int h, int pad) {
   }
 }
 
+/* ---- EXIF orientation ---- */
+
+/* A growing byte string. */
+typedef struct {
+  uint8_t b[512];
+  size_t n;
+} bytes;
+
+static void put(bytes *o, const void *p, size_t n) {
+  memcpy(o->b + o->n, p, n);
+  o->n += n;
+}
+
+static void put16(bytes *o, unsigned v, int big) {
+  const uint8_t b[2] = {(uint8_t)(big ? v >> 8 : v), (uint8_t)(big ? v : v >> 8)};
+  put(o, b, 2);
+}
+
+static void put32(bytes *o, unsigned v, int big) {
+  const uint8_t le[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16),
+                         (uint8_t)(v >> 24)};
+  const uint8_t be[4] = {le[3], le[2], le[1], le[0]};
+  put(o, big ? be : le, 4);
+}
+
+/* A TIFF structure: one directory with a width entry and the orientation. */
+static bytes exif_block(unsigned orientation, int big, unsigned type) {
+  bytes o = {{0}, 0};
+  put(&o, big ? "MM" : "II", 2);
+  put16(&o, 42, big);
+  put32(&o, 8, big);
+  put16(&o, 2, big);
+  put16(&o, 0x0100, big); /* ImageWidth, SHORT, 1, 64 */
+  put16(&o, 3, big);
+  put32(&o, 1, big);
+  put16(&o, 64, big);
+  put16(&o, 0, big);
+  put16(&o, 0x0112, big); /* Orientation */
+  put16(&o, type, big);
+  put32(&o, 1, big);
+  if (type == 4) {
+    put32(&o, orientation, big);
+  } else {
+    put16(&o, orientation, big);
+    put16(&o, 0, big);
+  }
+  put32(&o, 0, big); /* no next directory */
+  return o;
+}
+
+/* The skeleton of a file of [kind] (0 JPEG, 1 PNG, 2 WebP) around [exif]. */
+static bytes file_with(int kind, const bytes *exif) {
+  bytes o = {{0}, 0};
+  if (kind == 0) {
+    put(&o, "\xFF\xD8", 2);
+    put(&o, "\xFF\xE0\x00\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0", 18);
+    put(&o, "\xFF\xFF\xFF\xE1", 4); /* two fill bytes, then APP1 */
+    put16(&o, (unsigned)(exif->n + 8), 1);
+    put(&o, "Exif\0\0", 6);
+    put(&o, exif->b, exif->n);
+    put(&o, "\xFF\xDA\x00\x02\xFF\xD9", 6);
+  } else if (kind == 1) {
+    put(&o, "\x89PNG\r\n\x1a\n", 8);
+    put32(&o, 13, 1);
+    put(&o, "IHDR\0\0\0\1\0\0\0\1\x08\0\0\0\0", 17);
+    put32(&o, 0, 1); /* the checksums are not looked at */
+    put32(&o, (unsigned)exif->n, 1);
+    put(&o, "eXIf", 4);
+    put(&o, exif->b, exif->n);
+    put32(&o, 0, 1);
+    put32(&o, 0, 1);
+    put(&o, "IEND", 4);
+    put32(&o, 0, 1);
+  } else {
+    put(&o, "RIFF\0\0\0\0WEBP", 12);
+    put(&o, "VP8X", 4);
+    put32(&o, 10, 0);
+    put(&o, "\x08\0\0\0\0\0\0\0\0\0", 10);
+    put(&o, "ODD!", 4); /* a chunk of odd length, with its padding byte */
+    put32(&o, 3, 0);
+    put(&o, "abc\0", 4);
+    put(&o, "EXIF", 4);
+    put32(&o, (unsigned)exif->n, 0);
+    put(&o, exif->b, exif->n);
+    const unsigned riff = (unsigned)(o.n - 8);
+    o.b[4] = (uint8_t)riff;
+    o.b[5] = (uint8_t)(riff >> 8);
+  }
+  return o;
+}
+
+/* The parser on a copy of exactly [n] bytes, so that a read past the end
+ * lands outside the allocation. */
+static int orientation_of(const uint8_t *data, size_t n) {
+  uint8_t *copy = malloc(n ? n : 1);
+  memcpy(copy, data, n);
+  const int got = ik_ops_exif_orientation(copy, (int)n);
+  free(copy);
+  return got;
+}
+
+static void check_orientation(void) {
+  static const char *const kinds[] = {"jpeg", "png", "webp"};
+  for (int kind = 0; kind < 3; ++kind) {
+    for (int big = 0; big <= 1; ++big) {
+      for (unsigned type = 3; type <= 4; ++type) {
+        for (unsigned v = 0; v <= 9; ++v) {
+          const bytes exif = exif_block(v, big, type);
+          const bytes file = file_with(kind, &exif);
+          const int want = v >= 1 && v <= 8 ? (int)v : 1;
+          const int got = orientation_of(file.b, file.n);
+          CHECK(got == want, "%s orientation %u (big=%d type=%u) read as %d",
+                kinds[kind], v, big, type, got);
+        }
+      }
+    }
+    /* Every beginning of a file: upright until the tag is all there. */
+    const bytes exif = exif_block(6, 1, 3);
+    const bytes file = file_with(kind, &exif);
+    int seen = 0;
+    for (size_t n = 0; n <= file.n; ++n) {
+      const int got = orientation_of(file.b, n);
+      CHECK(got == 1 || got == 6, "%s cut at %zu read as %d", kinds[kind], n, got);
+      CHECK(!(seen && got == 1), "%s cut at %zu lost the tag", kinds[kind], n);
+      if (got == 6) seen = 1;
+    }
+    CHECK(seen, "%s: the tag was never found", kinds[kind]);
+    /* Damaged files: one to three bytes replaced, some also cut short. The
+     * answer may be anything from 1 to 8; reads must stay inside. */
+    for (int round = 0; round < 4000; ++round) {
+      bytes bad = file;
+      const int changes = 1 + rnd() % 3;
+      for (int c = 0; c < changes; ++c) {
+        const size_t at = ((size_t)rnd() << 8 | rnd()) % bad.n;
+        bad.b[at] = (round & 1) ? rnd() : (uint8_t)(rnd() & 1 ? 0xFF : 0x00);
+      }
+      if (round % 5 == 0) bad.n = 12 + ((size_t)rnd() << 8 | rnd()) % (bad.n - 12);
+      const int got = orientation_of(bad.b, bad.n);
+      CHECK(got >= 1 && got <= 8, "%s damaged file read as %d", kinds[kind], got);
+    }
+  }
+  /* A directory that claims more entries than there are bytes, an offset
+   * past the end, a wrong count, a wrong type, another format. */
+  bytes exif = exif_block(6, 0, 3);
+  exif.b[8] = 0xFF;
+  exif.b[9] = 0xFF;
+  bytes file = file_with(0, &exif);
+  CHECK(orientation_of(file.b, file.n) == 6, "a long entry count hides the tag");
+  exif = exif_block(6, 0, 3);
+  exif.b[4] = 0xF0;
+  exif.b[7] = 0xFF;
+  file = file_with(1, &exif);
+  CHECK(orientation_of(file.b, file.n) == 1, "directory offset past the end");
+  exif = exif_block(6, 0, 3);
+  exif.n = 9; /* the directory starts at the last byte */
+  file = file_with(2, &exif);
+  CHECK(orientation_of(file.b, file.n) == 1, "directory cut after one byte");
+  exif = exif_block(6, 0, 3);
+  exif.b[26] = 2; /* count 2 */
+  file = file_with(0, &exif);
+  CHECK(orientation_of(file.b, file.n) == 1, "a count of two is not a tag");
+  exif = exif_block(6, 0, 3);
+  exif.b[24] = 2; /* ASCII */
+  file = file_with(0, &exif);
+  CHECK(orientation_of(file.b, file.n) == 1, "an ASCII orientation");
+  /* A block behind the start of the image data, or behind the end marker,
+   * is not looked for, even where the bytes between read as a length. */
+  exif = exif_block(6, 1, 3);
+  for (int end = 0; end <= 1; ++end) {
+    bytes late = {{0}, 0};
+    put(&late, end ? "\xFF\xD8\xFF\xD9\x00\x02" : "\xFF\xD8\xFF\xDA\x00\x02", 6);
+    put(&late, "\xFF\xE1", 2);
+    put16(&late, (unsigned)(exif.n + 8), 1);
+    put(&late, "Exif\0\0", 6);
+    put(&late, exif.b, exif.n);
+    put(&late, "\xFF\xD9", 2);
+    CHECK(orientation_of(late.b, late.n) == 1, "a block after the image %s",
+          end ? "ended" : "data began");
+  }
+  CHECK(ik_ops_exif_orientation(NULL, 100) == 1, "null data");
+  CHECK(ik_ops_exif_orientation(file.b, 0) == 1, "no bytes");
+  CHECK(ik_ops_exif_orientation(file.b, -5) == 1, "negative length");
+  const uint8_t other[16] = "GIF89a";
+  CHECK(ik_ops_exif_orientation(other, 16) == 1, "another format");
+}
+
 static void check_arguments(void) {
   uint8_t a[64] = {0}, b[64] = {0};
   CHECK(ik_ops_transform(NULL, 2, 2, 0, 4, IK_OP_HFLIP, b, 0) == IK_OPS_EARG, "null src");
@@ -612,6 +798,7 @@ int main(int argc, char **argv) {
       check_is_opaque(shapes[i][0], shapes[i][1], pad);
     }
   }
+  check_orientation();
   check_arguments();
   if (failures) {
     printf("%d failure(s)\n", failures);

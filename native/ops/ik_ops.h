@@ -1,6 +1,6 @@
 /*
  * Pixel operations for imagekit_ffi: rotate, flip, crop and resize on raw
- * pixel buffers. No codec is involved.
+ * pixel buffers, and the EXIF orientation of a file. No codec is involved.
  *
  * Conventions for every function:
  *   - [bpp] is the bytes per pixel: 1, 3 or 4. The geometric operations move
@@ -110,6 +110,20 @@ IK_EXPORT int ik_ops_desaturate(uint8_t *px, int w, int h, int stride,
  * when at least one is, IK_OPS_EARG for bad arguments. */
 IK_EXPORT int ik_ops_is_opaque(const uint8_t *px, int w, int h, int stride,
                                int pixel_format);
+
+/* The EXIF orientation of the JPEG, PNG or WebP file in [data]: 1 to 8, as
+ * the Exif tag counts them. 1, upright, when the file carries none, is
+ * another format, or does not parse. Never reads past [len] bytes.
+ *
+ *   1 upright          2 mirrored left to right
+ *   3 turned half      4 mirrored top to bottom
+ *   5 transposed       6 needs a quarter turn clockwise
+ *   7 transversed      8 needs a quarter turn counterclockwise
+ *
+ * Applying it is left to the caller: 2 is IK_OP_HFLIP, 3 IK_OP_ROT180,
+ * 4 IK_OP_VFLIP, 5 IK_OP_TRANSPOSE, 6 IK_OP_ROT90, 7 IK_OP_TRANSVERSE and
+ * 8 IK_OP_ROT270. */
+IK_EXPORT int ik_ops_exif_orientation(const uint8_t *data, int len);
 
 #ifdef __cplusplus
 }

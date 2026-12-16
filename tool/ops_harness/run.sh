@@ -15,7 +15,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 out=${TMPDIR:-/tmp}/imagekit_ops_harness
 mkdir -p "$out"
 cc=${CC:-cc}
-src="$root/tool/ops_harness/ops_harness.c $root/native/ops/ik_ops.c"
+src="$root/tool/ops_harness/ops_harness.c $root/native/ops/ik_ops.c
+  $root/native/ops/ik_orientation.c"
 ubsan="-fsanitize=undefined -fno-sanitize=alignment -fno-sanitize-recover=undefined"
 common="-std=c11 -D_POSIX_C_SOURCE=200809L -ffp-contract=off -I $root/native"
 
