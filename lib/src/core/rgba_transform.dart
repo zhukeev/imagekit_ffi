@@ -1,11 +1,25 @@
+import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart' as cstr;
+
+import '../ops/ops.dart';
+import 'ffi_utils.dart';
 import 'imagekit_core.dart';
 
 /// Crop, rotate/flip and gray conversion on tightly packed RGBA pixels.
 ///
-/// Used by codecs without a native lossless transform: they decode to RGBA,
-/// call this, and re-encode.
+/// The work is done in native code. [rgba] is not modified; the result is a
+/// new list.
+///
+/// With [XformOptions.crop] in [options] and a non-empty [cropW] × [cropH],
+/// the rectangle at ([cropX], [cropY]) is cut out first and [op] is applied
+/// to it. [XformOptions.gray] replaces red, green and blue by the BT.601
+/// luma and keeps alpha.
+///
+/// Throws [ArgumentError] when the dimensions are not positive or are more
+/// than 2^28 pixels, when [rgba] is shorter than `width * height * 4` bytes,
+/// or when the crop rectangle is not inside the image.
 ({Uint8List pixels, int width, int height}) transformRgba(
   Uint8List rgba,
   int width,
@@ -17,9 +31,20 @@ import 'imagekit_core.dart';
   int cropW = 0,
   int cropH = 0,
 }) {
-  var px = _asPixels(rgba, width * height);
-  var w = width, h = height;
+  if (width <= 0 ||
+      height <= 0 ||
+      width > maxImagePixels ||
+      height > maxImagePixels ||
+      width * height > maxImagePixels) {
+    throw ArgumentError('Invalid dimensions $width×$height');
+  }
+  if (rgba.length < width * height * 4) {
+    throw ArgumentError(
+      'Need ${width * height * 4} RGBA bytes, have ${rgba.length}',
+    );
+  }
 
+  var x0 = 0, y0 = 0, w = width, h = height;
   if (options & XformOptions.crop != 0 && cropW > 0 && cropH > 0) {
     if (cropX < 0 ||
         cropY < 0 ||
@@ -29,71 +54,63 @@ import 'imagekit_core.dart';
         'Crop $cropW×$cropH at ($cropX,$cropY) is outside $width×$height',
       );
     }
-    final out = Uint32List(cropW * cropH);
-    for (var y = 0; y < cropH; y++) {
-      final s = (cropY + y) * w + cropX;
-      out.setRange(y * cropW, (y + 1) * cropW, px, s);
-    }
-    px = out;
+    x0 = cropX;
+    y0 = cropY;
     w = cropW;
     h = cropH;
   }
 
-  if (op != TransformOp.none) {
-    final swap = switch (op) {
+  // The pixels to work on, copied into native memory row by row: this is
+  // also the crop, and it leaves the caller's list alone.
+  final len = w * h * 4;
+  var buf = allocOutput(len);
+  try {
+    final view = buf.asTypedList(len);
+    if (w == width) {
+      view.setRange(0, len, rgba, y0 * width * 4);
+    } else {
+      for (var y = 0; y < h; y++) {
+        view.setRange(
+          y * w * 4,
+          (y + 1) * w * 4,
+          rgba,
+          ((y0 + y) * width + x0) * 4,
+        );
+      }
+    }
+
+    final swapsSides = switch (op) {
       TransformOp.transpose ||
       TransformOp.transverse ||
       TransformOp.rot90 ||
       TransformOp.rot270 => true,
       _ => false,
     };
-    final nw = swap ? h : w, nh = swap ? w : h;
-    final out = Uint32List(w * h);
-    for (var y = 0; y < h; y++) {
-      final row = y * w;
-      for (var x = 0; x < w; x++) {
-        final (dx, dy) = switch (op) {
-          TransformOp.hflip => (w - 1 - x, y),
-          TransformOp.vflip => (x, h - 1 - y),
-          TransformOp.rot180 => (w - 1 - x, h - 1 - y),
-          TransformOp.transpose => (y, x),
-          TransformOp.rot90 => (h - 1 - y, x),
-          TransformOp.rot270 => (y, w - 1 - x),
-          TransformOp.transverse => (h - 1 - y, w - 1 - x),
-          TransformOp.none => (x, y),
-        };
-        out[dy * nw + dx] = px[row + x];
-      }
+    if (swapsSides) {
+      final out = allocOutput(len);
+      final rc = opsTransform(buf, w, h, 0, 4, op.value, out, 0);
+      checkOutputGuard(buf, len);
+      cstr.malloc.free(buf);
+      buf = out;
+      _check(rc, 'transform');
+      (w, h) = (h, w);
+    } else if (op != TransformOp.none) {
+      _check(opsTransformInPlace(buf, w, h, 0, 4, op.value), 'transform');
     }
-    px = out;
-    w = nw;
-    h = nh;
-  }
 
-  final bytes = px.buffer.asUint8List(px.offsetInBytes, w * h * 4);
-  if (options & XformOptions.gray != 0) {
-    for (var i = 0; i < bytes.length; i += 4) {
-      final y =
-          (77 * bytes[i] + 150 * bytes[i + 1] + 29 * bytes[i + 2] + 128) >> 8;
-      bytes[i] = bytes[i + 1] = bytes[i + 2] = y;
+    if (options & XformOptions.gray != 0) {
+      _check(opsDesaturate(buf, w, h, 0, PixelFormat.rgba.value), 'gray');
     }
+
+    final pixels = adoptOutput(buf, len);
+    buf = ffi.nullptr;
+    return (pixels: pixels, width: w, height: h);
+  } finally {
+    if (buf != ffi.nullptr) cstr.malloc.free(buf);
   }
-  return (pixels: bytes, width: w, height: h);
 }
 
-/// RGBA bytes viewed as one 32-bit value per pixel; copies only when the
-/// bytes are not 4-byte aligned.
-Uint32List _asPixels(Uint8List rgba, int count) {
-  if (rgba.length < count * 4) {
-    throw ArgumentError('Need ${count * 4} RGBA bytes, have ${rgba.length}');
-  }
-  if (rgba.offsetInBytes % 4 == 0) {
-    // Copy: transforms must not modify the caller's buffer.
-    return Uint32List.fromList(
-      rgba.buffer.asUint32List(rgba.offsetInBytes, count),
-    );
-  }
-  return Uint8List.fromList(
-    rgba.sublist(0, count * 4),
-  ).buffer.asUint32List(0, count);
+void _check(int rc, String what) {
+  // The arguments were validated above, so this is a bug, not bad input.
+  if (rc != opsOk) throw StateError('Native $what failed with code $rc');
 }

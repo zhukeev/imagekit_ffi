@@ -6,11 +6,14 @@
 // Defaults to example/image.png (a real photo: synthetic gradients and noise
 // favour different PNG filters than real images do). Throughput is megapixels per second of the uncompressed image. Run it on an
 // idle machine and compare numbers from the same machine only.
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart';
 import 'package:image/image.dart' as img;
 import 'package:imagekit_ffi/imagekit_ffi.dart';
+import 'package:imagekit_ffi/src/ops/ops.dart';
 
 void main(List<String> args) {
   final path = args.isNotEmpty ? args[0] : 'example/image.png';
@@ -87,6 +90,109 @@ void main(List<String> args) {
       '${(megapixels / dec).toStringAsFixed(1).padLeft(12)}',
     );
   }
+
+  _operations(rgba, width, height, image);
+}
+
+/// Rotate, flip and resize on the decoded picture: through the `Uint8List`
+/// API, on native buffers, and in package:image (pure Dart) as a reference.
+void _operations(Uint8List rgba, int width, int height, img.Image image) {
+  final megapixels = width * height / 1e6;
+  print('\n${'operation'.padRight(38)}${'ms'.padLeft(9)}${'MP/s'.padLeft(9)}');
+  void row(String name, void Function() body) {
+    final seconds = _measure(body);
+    print(
+      '${name.padRight(38)}${(seconds * 1e3).toStringAsFixed(2).padLeft(9)}'
+      '${(megapixels / seconds).toStringAsFixed(0).padLeft(9)}',
+    );
+  }
+
+  for (final op in [TransformOp.rot90, TransformOp.hflip, TransformOp.rot180]) {
+    row(
+      'transformRgba ${op.name}',
+      () => transformRgba(rgba, width, height, op: op),
+    );
+  }
+
+  final bytes = width * height * 4;
+  final src = malloc<Uint8>(bytes);
+  final dst = malloc<Uint8>(bytes);
+  src.asTypedList(bytes).setAll(0, rgba);
+  final thumbWidth = width < 512 ? width : 512;
+  final thumbHeight = (height * thumbWidth / width).round();
+  try {
+    row(
+      'native rot90',
+      () => opsTransform(
+        src,
+        width,
+        height,
+        0,
+        4,
+        TransformOp.rot90.value,
+        dst,
+        0,
+      ),
+    );
+    row(
+      'native hflip, in place',
+      () => opsTransformInPlace(
+        src,
+        width,
+        height,
+        0,
+        4,
+        TransformOp.hflip.value,
+      ),
+    );
+    row(
+      'native rot180, in place',
+      () => opsTransformInPlace(
+        src,
+        width,
+        height,
+        0,
+        4,
+        TransformOp.rot180.value,
+      ),
+    );
+    for (final (name, format, flags) in [
+      ('rgba', PixelFormat.rgba, 0),
+      ('rgba, alpha not weighted', PixelFormat.rgba, resizeNoAlphaWeight),
+    ]) {
+      row(
+        'native resize to ${thumbWidth}x$thumbHeight, $name',
+        () => opsResize(
+          src,
+          width,
+          height,
+          0,
+          dst,
+          thumbWidth,
+          thumbHeight,
+          0,
+          format.value,
+          0,
+          flags,
+        ),
+      );
+    }
+  } finally {
+    malloc.free(src);
+    malloc.free(dst);
+  }
+
+  row('package:image copyRotate 90', () => img.copyRotate(image, angle: 90));
+  row('package:image flipHorizontal', () => img.flipHorizontal(image.clone()));
+  row(
+    'package:image copyResize ${thumbWidth}x$thumbHeight',
+    () => img.copyResize(
+      image,
+      width: thumbWidth,
+      height: thumbHeight,
+      interpolation: img.Interpolation.average,
+    ),
+  );
 }
 
 /// Median seconds per run after a warm-up; runs for at least ~1 s.
