@@ -21,7 +21,7 @@ jobs:
           sdk: stable
       - run: dart pub get
       - name: Format
-        run: dart format --output=none --set-exit-if-changed lib test helpers hook example
+        run: dart format --output=none --set-exit-if-changed lib test helpers hook example benchmark tool
       - name: Analyze
         run: dart analyze --fatal-infos
       - name: Pub score (pana)
@@ -69,3 +69,53 @@ jobs:
         run: dart test
       - name: Run example
         run: dart run example/main.dart
+
+  cross-build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    # Compiles and links every library for the mobile targets. Nothing is run
+    # on a device or a simulator: this only catches build breaks.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: android-arm64, args: android arm64, os: ubuntu-latest }
+          - { target: android-arm, args: android arm, os: ubuntu-latest }
+          - { target: android-x64, args: android x64, os: ubuntu-latest }
+          - { target: ios-arm64, args: ios arm64, os: macos-latest }
+          - { target: ios-sim-arm64, args: ios arm64 sim, os: macos-latest }
+          - { target: ios-sim-x64, args: ios x64 sim, os: macos-latest }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      # The runner carries several NDKs. The CMake builds take the one these
+      # variables name; pin the newest.
+      - name: Select the Android NDK
+        if: runner.os == 'Linux'
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Cache third-party native builds
+        uses: actions/cache@v4
+        with:
+          path: .dart_tool/native_build
+          key: native-cross-${{ matrix.target }}-${{ hashFiles('helpers/**', 'pubspec.yaml') }}
+
+      - run: dart pub get
+      - name: Build
+        run: dart run tool/cross_build.dart ${{ matrix.args }}
