@@ -25,9 +25,7 @@ final class WebpBuild extends LibBuilder {
     logger.info('$_logTag: downloadUrl ${defines.downloadUrl}');
 
     final packageRootPath = p.fromUri(input.packageRoot);
-    final ws = Directory(
-      p.join(packageRootPath, '.dart_tool', 'native_build', 'webp'),
-    )..createSync(recursive: true);
+    final ws = workspace('webp');
 
     final srcDir = await stageSources(
       ws: ws,

@@ -35,8 +35,7 @@ final class AvifBuild extends LibBuilder {
     final os = input.config.code.targetOS;
     logger.info('$_logTag: libavif ${defines.version} → $os');
     final root = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(root, '.dart_tool', 'native_build', 'avif'))
-      ..createSync(recursive: true);
+    final ws = workspace('avif');
 
     final aom = await _buildAom(ws);
 

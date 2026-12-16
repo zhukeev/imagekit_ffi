@@ -58,10 +58,11 @@ jobs:
         with:
           sdk: stable
 
+      # The hook keeps the third-party build trees in its own directory.
       - name: Cache third-party native builds
         uses: actions/cache@v4
         with:
-          path: .dart_tool/native_build
+          path: .dart_tool/hooks_runner/shared/imagekit_ffi/build/nb
           key: native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helpers/**', 'pubspec.yaml') }}
 
       - run: dart pub get

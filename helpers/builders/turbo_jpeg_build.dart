@@ -24,9 +24,7 @@ final class TurboJpegBuild extends LibBuilder {
     logger.info('$_logTag: downloadUrl ${defines.downloadUrl}');
 
     final packageRootPath = p.fromUri(input.packageRoot);
-    final ws = Directory(
-      p.join(packageRootPath, '.dart_tool', 'native_build', 'turbo_jpeg'),
-    )..createSync(recursive: true);
+    final ws = workspace('turbo_jpeg');
 
     final srcDir = await stageSources(
       ws: ws,

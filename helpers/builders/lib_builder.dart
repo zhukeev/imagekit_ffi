@@ -30,6 +30,26 @@ abstract class LibBuilder {
   /// Entry point to perform the build. Subclasses implement details.
   Future<void> runBuild();
 
+  /// The directory for [key]'s third-party sources, CMake build trees and
+  /// installs.
+  ///
+  /// It belongs to this hook and sits inside the app that is being built
+  /// ([HookInput.outputDirectoryShared]), so `flutter clean` empties it. The
+  /// package root is never written to: in an app it is the pub cache, which
+  /// every app on the machine shares and which is read-only on some.
+  ///
+  /// `build_dir` in the package's user_defines names another directory, for
+  /// builds that should outlive `flutter clean` or be shared between apps.
+  Directory workspace(String key) {
+    final custom = input.userDefines.path('build_dir');
+    final root = custom != null
+        ? p.fromUri(custom)
+        // A short name: CMake trees are deep, and Windows stops at 260
+        // characters.
+        : p.join(p.fromUri(input.outputDirectoryShared), 'nb');
+    return Directory(p.join(root, key))..createSync(recursive: true);
+  }
+
   /* ------------------------------ FS helpers ------------------------------ */
 
   Future<void> copyTree(Directory from, Directory to) async {
@@ -198,6 +218,7 @@ abstract class LibBuilder {
   /// environment (it is expected to come from [getVsEnvironment] or
   /// [Platform.environment]), avoiding duplicate `Path`/`PATH` keys on Windows.
   Future<void> cmake(List<String> args, {Map<String, String>? env}) async {
+    requireBuildTools(env ?? Platform.environment);
     logger.info('> cmake ${args.join(' ')}');
 
     final r = await Process.run(
@@ -478,14 +499,61 @@ abstract class LibBuilder {
 
   /// Resolve [exe] against the `PATH` of [env] (Process.run on Windows only
   /// searches the parent process PATH).
+  ///
+  /// Returns [exe] unchanged when it is not found. On Windows a name without
+  /// an extension also matches `.exe`, `.cmd` and `.bat`.
   String which(String exe, Map<String, String> env) {
-    final path = env['PATH'] ?? '';
+    final pathKey = env.keys.firstWhere(
+      (k) => k.toUpperCase() == 'PATH',
+      orElse: () => 'PATH',
+    );
+    final path = env[pathKey] ?? '';
+    final names = Platform.isWindows && p.extension(exe).isEmpty
+        ? ['$exe.exe', '$exe.cmd', '$exe.bat', exe]
+        : [exe];
     for (final dir in path.split(Platform.isWindows ? ';' : ':')) {
       if (dir.isEmpty) continue;
-      final candidate = p.join(dir, exe);
-      if (File(candidate).existsSync()) return candidate;
+      for (final name in names) {
+        final candidate = p.join(dir, name);
+        if (File(candidate).existsSync()) return candidate;
+      }
     }
     return exe;
+  }
+
+  static bool _buildToolsFound = false;
+
+  /// Throws a [BuildError] that says what to install when `cmake` or `ninja`
+  /// is not on the `PATH` of [env]. Every third-party library is configured
+  /// by CMake and built by Ninja, on every platform; without this check the
+  /// failure is a `ProcessException` that names neither tool's remedy.
+  void requireBuildTools(Map<String, String> env) {
+    if (_buildToolsFound) return;
+    final missing = [
+      for (final tool in const ['cmake', 'ninja'])
+        if (which(tool, env) == tool) tool,
+    ];
+    if (missing.isEmpty) {
+      _buildToolsFound = true;
+      return;
+    }
+    final install = switch (Platform.operatingSystem) {
+      'macos' => 'brew install ${missing.join(' ')}',
+      'linux' =>
+        'sudo apt-get install '
+            '${missing.map((t) => t == 'ninja' ? 'ninja-build' : t).join(' ')}',
+      'windows' =>
+        'winget install '
+            '${missing.map((t) => t == 'cmake' ? 'Kitware.CMake' : 'Ninja-build.Ninja').join(' ')}',
+      _ => 'install ${missing.join(' and ')}',
+    };
+    throw BuildError(
+      message:
+          '${input.packageName} builds its native libraries from source and '
+          'did not find ${missing.join(' and ')} on PATH.\n'
+          '  To install: $install\n'
+          'Then run the build again.',
+    );
   }
 
   Future<String> runAndRead(

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:code_assets/code_assets.dart';
 import 'package:logging/logging.dart';
 import 'package:native_toolchain_c/native_toolchain_c.dart';
@@ -37,8 +35,7 @@ final class GifBuild extends LibBuilder {
   Future<void> runBuild() async {
     logger.info('$_logTag: giflib ${defines.version} → ${defines.downloadUrl}');
     final root = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(root, '.dart_tool', 'native_build', 'gif'))
-      ..createSync(recursive: true);
+    final ws = workspace('gif');
 
     final srcDir = await stageSources(
       ws: ws,

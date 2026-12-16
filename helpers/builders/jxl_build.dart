@@ -53,8 +53,7 @@ final class JxlBuild extends LibBuilder {
     final os = input.config.code.targetOS;
     logger.info('$_logTag: libjxl ${defines.version} → $os');
     final root = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(root, '.dart_tool', 'native_build', 'jxl'))
-      ..createSync(recursive: true);
+    final ws = workspace('jxl');
 
     final srcDir = await stageSources(
       ws: ws,

@@ -26,9 +26,7 @@ final class PngBuild extends LibBuilder {
     logger.info('$_logTag: downloadUrl ${defines.downloadUrl}');
 
     final packageRootPath = p.fromUri(input.packageRoot);
-    final ws = Directory(
-      p.join(packageRootPath, '.dart_tool', 'native_build', 'libpng'),
-    )..createSync(recursive: true);
+    final ws = workspace('libpng');
 
     // Build zlib first (required dependency for libpng)
     final zlib = await buildZlib(

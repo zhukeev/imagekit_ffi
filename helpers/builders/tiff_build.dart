@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:code_assets/code_assets.dart';
 import 'package:logging/logging.dart';
 import 'package:native_toolchain_c/native_toolchain_c.dart';
@@ -26,8 +24,7 @@ final class TiffBuild extends LibBuilder {
     final os = input.config.code.targetOS;
     logger.info('$_logTag: libtiff ${defines.version} → $os');
     final root = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(root, '.dart_tool', 'native_build', 'tiff'))
-      ..createSync(recursive: true);
+    final ws = workspace('tiff');
 
     final zlib = await buildZlib(
       ws,
