@@ -1,4 +1,4 @@
-## 0.1.0 (unreleased)
+## 0.1.0
 
 * **New formats** (tested on macOS, Linux and Windows; they build for Android and iOS, where they have not been run on a device yet):
   * **AVIF** — `AvifCodec` (libavif 1.4.2 + libaom 3.15.3): decode, encode (`quality` 100 = lossless, 4:4:4/4:2:2/4:2:0, gray, `speed`, `threads`), image sequences.
