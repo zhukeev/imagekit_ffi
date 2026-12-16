@@ -70,7 +70,7 @@ Nothing else is required for typical apps. On the first build the package's buil
 
 - Ten libraries per target (one per codec plus the pixel operations) from the GitHub release named in the package (`native-<digest>`), each checked against the SHA-256 recorded in the published package before it is used. A file with another checksum stops the build; it is never used and never replaced by a source build.
 - Only the codecs you enable are downloaded. Files are kept in your app's `.dart_tool`, so the next build does not download them again.
-- Targets: Android arm64, armeabi-v7a and x86_64 (API 24+, aligned for 16 KB pages), iOS 13+ device and simulator (arm64 and x86_64), macOS 10.15+ (arm64 and x86_64; 11.0 on Apple silicon), Linux x86_64 and arm64 (glibc 2.28+), Windows x64.
+- Targets: Android arm64, armeabi-v7a and x86_64 (API 24+, aligned for 16 KB pages), iOS 13+ device and simulator (arm64 and x86_64), macOS 10.15+ (arm64 and x86_64; 11.0 on Apple silicon), Linux x86_64 and arm64 (glibc 2.34+), Windows x64.
 - Size of all ten libraries, uncompressed, per target: Android arm64 14.1 MB, armeabi-v7a 9.8 MB, x86_64 19.2 MB; iOS device 12.6 MB; macOS arm64 12.9 MB, x86_64 19.0 MB. AVIF (libaom, encoder and decoder) is about half of it and JPEG XL a third; JPEG, PNG, WebP and the pixel operations together are 1.3–2.4 MB. Leave out a codec you do not use (see [Configure Native Builds](#configure-native-builds-enabledisable--sources)): it is then neither downloaded nor bundled.
 
 The libraries are built from the same pinned sources by the "Prebuilt libraries" workflow of this repository, with SIMD on (the build fails otherwise), and the release carries `SHA256SUMS` and a GitHub provenance attestation (`gh attestation verify <file> --repo zhukeev/imagekit_ffi`).
@@ -80,7 +80,7 @@ The libraries are built from the same pinned sources by the "Prebuilt libraries"
 Every library is built from source, as before 0.3.0, when:
 
 - you set `prebuilt: false`, or a library has its own `version`, `source`, `tarball_uri`, `sha256` or `android.api_level` (see [Configure Native Builds](#configure-native-builds-enabledisable--sources));
-- there is no ready-made library for the target: Windows arm64, Linux on musl or with a glibc older than 2.28, an Android `minSdk` below 24, iOS below 13 or macOS below 10.15;
+- there is no ready-made library for the target: Windows arm64, Linux on musl or with a glibc older than 2.34, an Android `minSdk` below 24, iOS below 13 or macOS below 10.15;
 - the release cannot be reached (no network): the build says so and goes on from source.
 
 ```yaml

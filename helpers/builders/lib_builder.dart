@@ -763,6 +763,8 @@ abstract class LibBuilder {
       '-DENABLE_STATIC=ON',
       '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
       '-DCMAKE_INSTALL_PREFIX=${install.path}',
+      // Fedora, RHEL and openSUSE install to lib64 by default.
+      '-DCMAKE_INSTALL_LIBDIR=lib',
       '-DCMAKE_C_FLAGS=-fPIC',
       '-DCMAKE_CXX_FLAGS=-fPIC',
       ...extraDefs,

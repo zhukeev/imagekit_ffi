@@ -53,16 +53,17 @@ jobs:
           - { target: ios-x64-sim, args: ios x64 sim, os: macos-latest }
           - { target: macos-arm64, args: macos arm64, os: macos-latest }
           - { target: macos-x64, args: macos x64, os: macos-latest }
-          # An old glibc, so that the libraries load on old distributions.
-          - { target: linux-x64, args: linux x64, os: ubuntu-latest, container: 'almalinux:8' }
-          - { target: linux-arm64, args: linux arm64, os: ubuntu-24.04-arm, container: 'almalinux:8' }
+          # An old glibc, so that the libraries load on old distributions:
+          # 2.34, the oldest the Dart SDK for arm64 runs on.
+          - { target: linux-x64, args: linux x64, os: ubuntu-latest, container: 'almalinux:9' }
+          - { target: linux-arm64, args: linux arm64, os: ubuntu-24.04-arm, container: 'almalinux:9' }
           - { target: windows-x64, args: windows x64, os: windows-latest }
     steps:
       - name: Install build tools (AlmaLinux)
         if: matrix.container != ''
         run: |
           dnf install -y epel-release dnf-plugins-core
-          dnf config-manager --set-enabled powertools
+          dnf config-manager --set-enabled crb
           dnf install -y git unzip which findutils binutils gcc-c++ clang llvm cmake ninja-build nasm
       - uses: actions/checkout@v4
       - name: Install build tools (Ubuntu)
