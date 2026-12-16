@@ -182,6 +182,7 @@ final class WebpBuild extends LibBuilder {
         p.join('native', 'webp', 'ik_webp.c'),
         p.join('native', 'webp', 'ik_webp_anim.c'),
         p.join('native', 'webp', 'ik_webp.h'),
+        p.join('native', 'common', 'ik_geometry.h'),
         p.join('native', 'common', 'ik_pixel.h'),
       ],
       includes: [includeDir, nativeSrc],

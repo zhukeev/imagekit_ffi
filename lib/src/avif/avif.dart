@@ -2,6 +2,8 @@
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import '../core/animation.dart';
 import '../core/animation_ffi.dart';
 import '../core/glue_codec.dart';
@@ -126,20 +128,44 @@ final class AvifCodec extends GlueCodec
     int quality = 75,
     int flags = Flags.none,
     int? pitchBytes,
-  }) => encodeWith(
+  }) => encodeCopy(
     pixels,
     width,
     height,
     pixelFormat,
     pitchBytes,
-    (px, stride, out, outLen, err) => _ik_avif_encode(
+    (px, pitch) => encodeNative(
       px,
       width,
       height,
-      stride,
+      pixelFormat: pixelFormat,
+      pitchBytes: pitch,
+      subsampling: subsampling,
+      quality: quality,
+      flags: flags,
+    ),
+  );
+
+  @override
+  @internal
+  Uint8List encodeNative(
+    NativeBytes pixels,
+    int width,
+    int height, {
+    required PixelFormat pixelFormat,
+    required int pitchBytes,
+    Subsampling? subsampling,
+    int? quality,
+    int? flags,
+  }) => runEncoder(
+    (out, outLen, err) => _ik_avif_encode(
+      pixels,
+      width,
+      height,
+      pitchBytes,
       pixelFormat.value,
-      quality,
-      subsampling.value,
+      quality ?? 75,
+      (subsampling ?? Subsampling.s444).value,
       speed,
       threads,
       out,

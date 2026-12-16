@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include "ik_webp.h"
+#include "../common/ik_geometry.h"
 #include "../common/ik_pixel.h"
 #include "webp/decode.h"
 #include "webp/encode.h"
@@ -27,14 +28,6 @@
 
 // ---------------- Transform ops (align with your TransformOp in Dart) ---------
 /* Must match the Dart TransformOp enum values. */
-#define IK_XF_NONE 0
-#define IK_XF_HFLIP 1
-#define IK_XF_VFLIP 2
-#define IK_XF_TRANSPOSE 3
-#define IK_XF_TRANSVERSE 4
-#define IK_XF_ROT90 5
-#define IK_XF_ROT180 6
-#define IK_XF_ROT270 7
 
 // Options bitmask (subset used here)
 #define IK_XF_OPT_CROP (1 << 2) /* XformOptions.crop */
@@ -374,117 +367,6 @@ IK_EXPORT int32_t ik_webp_encode_from_pixels_ex(const uint8_t *pixels,
   return 0;
 }
 
-// ---------------- Pixel transforms on RGBA -----------------------------------
-
-static int rgba_alloc(uint8_t **buf, int w, int h)
-{
-  size_t n = (size_t)w * (size_t)h * 4;
-  *buf = (uint8_t *)malloc(n);
-  return (*buf != NULL);
-}
-
-static void rgba_copy(uint8_t *dst, const uint8_t *src, int w, int h)
-{
-  memcpy(dst, src, (size_t)w * (size_t)h * 4);
-}
-
-static void rgba_flip_h(uint8_t *p, int w, int h)
-{
-  for (int y = 0; y < h; ++y)
-  {
-    uint8_t *row = p + (size_t)y * w * 4;
-    for (int x = 0; x < w / 2; ++x)
-    {
-      uint8_t tmp[4];
-      memcpy(tmp, row + 4 * x, 4);
-      memcpy(row + 4 * x, row + 4 * (w - 1 - x), 4);
-      memcpy(row + 4 * (w - 1 - x), tmp, 4);
-    }
-  }
-}
-
-static void rgba_flip_v(uint8_t *p, int w, int h)
-{
-  const int rowb = w * 4;
-  for (int y = 0; y < h / 2; ++y)
-  {
-    uint8_t *r1 = p + (size_t)y * rowb;
-    uint8_t *r2 = p + (size_t)(h - 1 - y) * rowb;
-    for (int i = 0; i < rowb; ++i)
-    {
-      uint8_t t = r1[i];
-      r1[i] = r2[i];
-      r2[i] = t;
-    }
-  }
-}
-
-static void rgba_transpose(uint8_t *dst, const uint8_t *src, int w, int h)
-{
-  for (int y = 0; y < h; ++y)
-  {
-    for (int x = 0; x < w; ++x)
-    {
-      const uint8_t *s = src + ((size_t)y * w + x) * 4;
-      uint8_t *d = dst + ((size_t)x * h + y) * 4;
-      d[0] = s[0];
-      d[1] = s[1];
-      d[2] = s[2];
-      d[3] = s[3];
-    }
-  }
-}
-
-static void rgba_rotate90(uint8_t *dst, const uint8_t *src, int w, int h)
-{
-  // rotate clockwise 90: dst(x,y) = src(y, w-1-x)
-  for (int y = 0; y < h; ++y)
-  {
-    for (int x = 0; x < w; ++x)
-    {
-      const uint8_t *s = src + ((size_t)y * w + x) * 4;
-      uint8_t *d = dst + ((size_t)x * h + (h - 1 - y)) * 4;
-      d[0] = s[0];
-      d[1] = s[1];
-      d[2] = s[2];
-      d[3] = s[3];
-    }
-  }
-}
-
-static void rgba_rotate180(uint8_t *dst, const uint8_t *src, int w, int h)
-{
-  for (int y = 0; y < h; ++y)
-  {
-    for (int x = 0; x < w; ++x)
-    {
-      const uint8_t *s = src + ((size_t)y * w + x) * 4;
-      uint8_t *d = dst + ((size_t)(h - 1 - y) * w + (w - 1 - x)) * 4;
-      d[0] = s[0];
-      d[1] = s[1];
-      d[2] = s[2];
-      d[3] = s[3];
-    }
-  }
-}
-
-static void rgba_rotate270(uint8_t *dst, const uint8_t *src, int w, int h)
-{
-  // rotate clockwise 270: dst(x,y) = src(w-1-y, x)
-  for (int y = 0; y < h; ++y)
-  {
-    for (int x = 0; x < w; ++x)
-    {
-      const uint8_t *s = src + ((size_t)y * w + x) * 4;
-      uint8_t *d = dst + ((size_t)(w - 1 - x) * h + y) * 4;
-      d[0] = s[0];
-      d[1] = s[1];
-      d[2] = s[2];
-      d[3] = s[3];
-    }
-  }
-}
-
 static int clampi(int v, int lo, int hi)
 {
   if (v < lo)
@@ -492,17 +374,6 @@ static int clampi(int v, int lo, int hi)
   if (v > hi)
     return hi;
   return v;
-}
-
-static void rgba_crop(uint8_t *dst, const uint8_t *src,
-                      int w, int h, int x, int y, int cw, int ch)
-{
-  for (int j = 0; j < ch; ++j)
-  {
-    const uint8_t *s = src + ((size_t)(y + j) * w + x) * 4;
-    uint8_t *d = dst + (size_t)j * cw * 4;
-    memcpy(d, s, (size_t)cw * 4);
-  }
 }
 
 // ---------------- API: transform (decode RGBA -> op -> encode) ----------------
@@ -543,10 +414,19 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
     return -3;
   }
 
-  uint8_t *tmp = NULL;
-  int tw = w, th = h;
+  // The decoder's buffer is released with WebPFree; a cropped or turned
+  // picture is a buffer of our own.
+  int from_decoder = 1;
+#define RELEASE_RGBA()      \
+  do                        \
+  {                         \
+    if (from_decoder)       \
+      WebPFree(rgba);       \
+    else                    \
+      free(rgba);           \
+  } while (0)
 
-  // crop first if requested
+  // crop first if requested: the rectangle is clamped to the picture
   if (options & IK_XF_OPT_CROP)
   {
     cropX = clampi(cropX, 0, w);
@@ -555,118 +435,54 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
     cropH = clampi(cropH, 0, h - cropY);
     if (cropW <= 0 || cropH <= 0)
     {
-      WebPFree(rgba);
+      RELEASE_RGBA();
       err_set((char *)err, err_cap, "empty crop");
       return -4;
     }
-    if (!rgba_alloc(&tmp, cropW, cropH))
+    uint8_t *cut = (uint8_t *)malloc((size_t)cropW * (size_t)cropH * 4);
+    if (!cut)
     {
-      WebPFree(rgba);
+      RELEASE_RGBA();
       err_set((char *)err, err_cap, "OOM");
       return -5;
     }
-    rgba_crop(tmp, rgba, w, h, cropX, cropY, cropW, cropH);
-    WebPFree(rgba);
-    rgba = tmp;
-    tmp = NULL;
+    ik_geom_crop(rgba, (ptrdiff_t)w * 4, 4, cropX, cropY, cropW, cropH, cut,
+                 (ptrdiff_t)cropW * 4);
+    RELEASE_RGBA();
+    rgba = cut;
+    from_decoder = 0;
     w = cropW;
     h = cropH;
   }
 
-  switch (op)
+  // the transform itself (ik_geometry.h, shared with the other libraries)
+  if (op < IK_OP_NONE || op > IK_OP_ROT270)
   {
-  case IK_XF_NONE:
-    // nothing
-    break;
-  case IK_XF_HFLIP:
-    rgba_flip_h(rgba, w, h);
-    break;
-  case IK_XF_VFLIP:
-    rgba_flip_v(rgba, w, h);
-    break;
-  case IK_XF_ROT90:
-    if (!rgba_alloc(&tmp, h, w))
+    RELEASE_RGBA();
+    err_set((char *)err, err_cap, "unsupported op");
+    return -11;
+  }
+  if (ik_geom_swaps_sides(op))
+  {
+    uint8_t *turned = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
+    if (!turned)
     {
-      WebPFree(rgba);
+      RELEASE_RGBA();
       err_set((char *)err, err_cap, "OOM");
       return -6;
     }
-    rgba_rotate90(tmp, rgba, w, h);
-    free(rgba);
-    rgba = tmp;
-    tmp = NULL;
-    tw = h;
-    th = w;
-    w = tw;
-    h = th;
-    break;
-  case IK_XF_ROT180:
-    if (!rgba_alloc(&tmp, w, h))
-    {
-      WebPFree(rgba);
-      err_set((char *)err, err_cap, "OOM");
-      return -7;
-    }
-    rgba_rotate180(tmp, rgba, w, h);
-    free(rgba);
-    rgba = tmp;
-    tmp = NULL;
-    break;
-  case IK_XF_ROT270:
-    if (!rgba_alloc(&tmp, h, w))
-    {
-      WebPFree(rgba);
-      err_set((char *)err, err_cap, "OOM");
-      return -8;
-    }
-    rgba_rotate270(tmp, rgba, w, h);
-    free(rgba);
-    rgba = tmp;
-    tmp = NULL;
-    tw = h;
-    th = w;
-    w = tw;
-    h = th;
-    break;
-  case IK_XF_TRANSPOSE:
-    if (!rgba_alloc(&tmp, h, w))
-    {
-      WebPFree(rgba);
-      err_set((char *)err, err_cap, "OOM");
-      return -9;
-    }
-    rgba_transpose(tmp, rgba, w, h);
-    free(rgba);
-    rgba = tmp;
-    tmp = NULL;
-    tw = h;
-    th = w;
-    w = tw;
-    h = th;
-    break;
-  case IK_XF_TRANSVERSE:
-    // transpose + flip both axes == rotate 180 over secondary diagonal
-    if (!rgba_alloc(&tmp, h, w))
-    {
-      WebPFree(rgba);
-      err_set((char *)err, err_cap, "OOM");
-      return -10;
-    }
-    rgba_transpose(tmp, rgba, w, h);
-    free(rgba);
-    rgba = tmp;
-    tmp = NULL;
-    rgba_flip_h(rgba, h, w);
-    rgba_flip_v(rgba, h, w);
-    tw = h;
-    th = w;
-    w = tw;
-    h = th;
-    break;
-  default:
-    WebPFree(rgba);
-    err_set((char *)err, err_cap, "unsupported op");
-    return -11;
+    ik_geom_transform(rgba, w, h, (ptrdiff_t)w * 4, 4, op, turned,
+                      (ptrdiff_t)h * 4);
+    RELEASE_RGBA();
+    rgba = turned;
+    from_decoder = 0;
+    const int side = w;
+    w = h;
+    h = side;
+  }
+  else
+  {
+    ik_geom_transform_in_place(rgba, w, h, (ptrdiff_t)w * 4, 4, op);
   }
 
   // Re-encode in the source's mode: lossless (exact, keeping RGB under
@@ -674,7 +490,7 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
   WebPConfig cfg;
   if (!make_config(&cfg, src_lossless, 90, method, sharp_yuv, 100))
   {
-    WebPFree(rgba);
+    RELEASE_RGBA();
     err_set((char *)err, err_cap, "invalid settings: method 0..6");
     return -14;
   }
@@ -686,7 +502,7 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
   pic.use_argb = cfg.lossless || cfg.use_sharp_yuv; // see ik_webp_encode_from_pixels_ex
   if (!WebPPictureImportRGBA(&pic, rgba, w * 4))
   {
-    WebPFree(rgba);
+    RELEASE_RGBA();
     err_set((char *)err, err_cap, "import RGBA failed");
     WebPPictureFree(&pic);
     return -12;
@@ -698,7 +514,7 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
   pic.custom_ptr = &wrt;
 
   const int ok = WebPEncode(&cfg, &pic);
-  WebPFree(rgba);
+  RELEASE_RGBA();
   if (!ok)
   {
     WebPPictureFree(&pic);
@@ -711,6 +527,7 @@ IK_EXPORT int32_t ik_webp_transform_simple(const uint8_t *data, int32_t len,
   *out_len = (int64_t)wrt.size;
   WebPPictureFree(&pic);
   return 0;
+#undef RELEASE_RGBA
 }
 
 // ---------------- API: free ---------------------------------------------------

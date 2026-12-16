@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart' as cstr;
 import 'package:imagekit_ffi/src/core/ffi_utils.dart';
 import 'package:imagekit_ffi/src/core/imagekit_core.dart';
+import 'package:imagekit_ffi/src/core/native_codec.dart';
+import 'package:meta/meta.dart';
 
 part 'bindings.dart';
 
@@ -54,7 +56,9 @@ enum JpegScale {
 /// The methods create/destroy native handles per call, which is simple and
 /// usually fast enough. If you need to process thousands of images per second,
 /// we can later add a “session” API that reuses handles.
-final class TurboJpeg extends ImageCodec with FfiHelpers {
+final class TurboJpeg extends ImageCodec
+    with FfiHelpers
+    implements NativeCodec {
   @override
   int get errCap => 512;
 
@@ -190,24 +194,48 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     JpegScale scale,
   ) {
     final jpg = copyToNative(jpegBytes);
-    final Header header;
     try {
-      header = _header(jpg, jpegBytes.length);
-    } catch (_) {
+      final header = _header(jpg, jpegBytes.length);
+      final picture = _decodeNative(
+        jpg,
+        jpegBytes.length,
+        header,
+        pixelFormat,
+        flags,
+        scale,
+      );
+      return (
+        pixels: adoptMalloced(
+          picture.pixels,
+          picture.width * picture.height * pixelFormat.bytesPerPixel,
+        ),
+        width: picture.width,
+        height: picture.height,
+      );
+    } finally {
       freeAll([jpg]);
-      rethrow;
     }
+  }
+
+  /// Decodes the JPEG at [jpg], whose [header] was read already, at [scale].
+  NativePicture _decodeNative(
+    ffi.Pointer<ffi.Uint8> jpg,
+    int len,
+    Header header,
+    PixelFormat pixelFormat,
+    int flags,
+    JpegScale scale,
+  ) {
     // TurboJPEG picks the scaling factor from the output size it is given.
     final width = scale.scaled(header.width);
     final height = scale.scaled(header.height);
-    final outLen = width * height * pixelFormat.bytesPerPixel;
-    var out = allocOut(outLen);
+    final out = allocOut(width * height * pixelFormat.bytesPerPixel);
     final err = allocBuf();
 
     final dec = _tjx_init_decompress(err, errCap);
     if (dec == ffi.nullptr) {
       final msg = readCString(err);
-      freeAll([jpg, out, err]);
+      freeAll([out, err]);
       throw TurboJpegException(-100, 'tjx_init_decompress failed: $msg');
     }
 
@@ -215,7 +243,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       final rc = _tjx_decompress_to_rgb(
         dec,
         jpg,
-        jpegBytes.length,
+        len,
         out,
         0, // tight pitch
         width,
@@ -228,13 +256,43 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       if (rc != 0) {
         throw TurboJpegException(rc, readCString(err));
       }
-      final result = adoptMalloced(out, outLen);
-      out = ffi.nullptr; // now owned by `result`
-      return (pixels: result, width: width, height: height);
+      return (pixels: out, width: width, height: height);
+    } catch (_) {
+      freeAll([out]);
+      rethrow;
     } finally {
       _tjx_destroy(dec);
-      freeAll([jpg, out, err]);
+      freeAll([err]);
     }
+  }
+
+  @override
+  @internal
+  NativePicture decodeNative(
+    ffi.Pointer<ffi.Uint8> data,
+    int length, {
+    required PixelFormat pixelFormat,
+    int? flags,
+    int minWidth = 0,
+    int minHeight = 0,
+  }) {
+    final header = _header(data, length);
+    final scale = minWidth > 0 || minHeight > 0
+        ? JpegScale.atLeast(
+            header.width,
+            header.height,
+            minWidth: minWidth < 1 ? 1 : minWidth,
+            minHeight: minHeight < 1 ? 1 : minHeight,
+          )
+        : JpegScale.full;
+    return _decodeNative(
+      data,
+      length,
+      header,
+      pixelFormat,
+      flags ?? Flags.fastDct,
+      scale,
+    );
   }
 
   /// Encodes a raw pixel buffer into a JPEG.
@@ -271,6 +329,38 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     );
 
     final inPtr = copyToNative(pixels, len: pitch * height);
+    try {
+      return encodeNative(
+        inPtr,
+        width,
+        height,
+        pixelFormat: pixelFormat,
+        pitchBytes: pitch,
+        subsampling: subsampling,
+        quality: quality,
+        flags: flags,
+      );
+    } finally {
+      freeAll([inPtr]);
+    }
+  }
+
+  @override
+  @internal
+  Uint8List encodeNative(
+    ffi.Pointer<ffi.Uint8> pixels,
+    int width,
+    int height, {
+    required PixelFormat pixelFormat,
+    required int pitchBytes,
+    Subsampling? subsampling,
+    int? quality,
+    int? flags,
+  }) {
+    quality ??= 90;
+    if (quality < 1 || quality > 100) {
+      throw ArgumentError.value(quality, 'quality', 'Expected 1..100');
+    }
     final outPtr = cstr.calloc<ffi.Pointer<ffi.Uint8>>();
     final outLen = cstr.calloc<ffi.Int64>();
     final err = allocBuf();
@@ -278,23 +368,23 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
     final enc = _tjx_init_compress(err, errCap);
     if (enc == ffi.nullptr) {
       final msg = readCString(err);
-      freeAll([inPtr, outPtr, outLen, err]);
+      freeAll([outPtr, outLen, err]);
       throw TurboJpegException(-100, 'tjx_init_compress failed: $msg');
     }
 
     try {
       final rc = _tjx_compress_from_rgb(
         enc,
-        inPtr,
+        pixels,
         width,
-        pitch,
+        pitchBytes,
         height,
         pixelFormat.value,
         outPtr,
         outLen,
-        subsampling.value,
+        (subsampling ?? Subsampling.y420).value,
         quality,
-        flags,
+        flags ?? Flags.fastDct,
         err,
         errCap,
       );
@@ -308,7 +398,7 @@ final class TurboJpeg extends ImageCodec with FfiHelpers {
       return adoptNative(nativeBuf, outLen.value, _tjxFreeFinalizer);
     } finally {
       _tjx_destroy(enc);
-      freeAll([inPtr, outPtr, outLen, err]);
+      freeAll([outPtr, outLen, err]);
     }
   }
 

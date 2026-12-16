@@ -97,4 +97,28 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
       log.info('${glue.key} glue built');
     }
   }
+
+  // 9) pixel operations: rotate, flip, crop, resize. Always built, whatever
+  // user_defines say: `transform` of every codec but JPEG goes through it.
+  await GlueBuild(
+    input,
+    output,
+    key: 'ops',
+    assetName: 'src/ops/ops.dart',
+    sources: ['native/ops/ik_ops.c', 'native/ops/ik_orientation.c'],
+    headers: [
+      'native/ops/ik_ops.h',
+      'native/ops/third_party/stb_image_resize2.h',
+      'native/common/ik_pixel.h',
+      'native/common/ik_geometry.h',
+    ],
+    flags: [
+      // The resizer gives the same pixels on every platform only when a
+      // multiply and an add are not fused into one instruction. MSVC does
+      // not fuse them by default.
+      if (os != OS.windows) '-ffp-contract=off',
+    ],
+    libraries: [if (os == OS.android || os == OS.linux) 'm'],
+  ).runBuild();
+  log.info('ops built');
 });

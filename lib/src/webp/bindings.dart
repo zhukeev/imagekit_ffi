@@ -131,7 +131,7 @@ external int _ik_webp_transform_simple(
 @ffi.Native<_FreeNative>(symbol: 'ik_webp_free')
 external void _ik_webp_free(ffi.Pointer<ffi.Uint8> p);
 
-/// [_ik_webp_free] as a finalizer for buffers handed to Dart without copying.
+/// [_ik_webp_free] as a pointer, for `FfiHelpers.adoptNative`.
 final ffi.Pointer<ffi.NativeFinalizerFunction> _ikWebpFreeFinalizer =
     ffi.Native.addressOf<ffi.NativeFunction<_FreeNative>>(_ik_webp_free).cast();
 

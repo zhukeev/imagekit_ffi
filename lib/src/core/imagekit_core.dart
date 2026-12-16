@@ -181,39 +181,3 @@ abstract class ImageCodec {
     int flags = Flags.none,
   });
 }
-
-/// Simple factory to pick a codec by signature or file extension.
-@Deprecated(
-  'Use ImageFormat.detect(bytes)?.codec(), which knows every format. '
-  'Will be removed in 0.2.0.',
-)
-class ImageCodecs {
-  static bool _isPng(Uint8List bytes) =>
-      bytes.length >= 8 &&
-      bytes[0] == 0x89 &&
-      bytes[1] == 0x50 &&
-      bytes[2] == 0x4E &&
-      bytes[3] == 0x47 &&
-      bytes[4] == 0x0D &&
-      bytes[5] == 0x0A &&
-      bytes[6] == 0x1A &&
-      bytes[7] == 0x0A;
-
-  static bool _isJpeg(Uint8List bytes) =>
-      bytes.length >= 3 &&
-      bytes[0] == 0xFF &&
-      bytes[1] == 0xD8 &&
-      bytes[2] == 0xFF;
-
-  /// Provide concrete implementations via lazy imports in your project wires.
-  static ImageCodec forBytes(
-    Uint8List bytes, {
-    required ImageCodec jpeg,
-    required ImageCodec png,
-  }) {
-    if (_isJpeg(bytes)) return jpeg;
-    if (_isPng(bytes)) return png;
-    // Fallback: try JPEG first (common) then PNG.
-    return _isJpeg(bytes) ? jpeg : png;
-  }
-}

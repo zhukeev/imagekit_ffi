@@ -8,6 +8,31 @@ void main() {
   _testCodec(WebpKit(), 'example/1.webp');
 
   convertCodec(PngKit(), TurboJpeg(), 'example/image.png');
+
+  thumbnail('example/sample.jpg', ImageFormat.webp, width: 160);
+  thumbnail('example/image.png', ImageFormat.jpeg, width: 160);
+}
+
+/// A thumbnail of the file at [path], written in the format [to].
+///
+/// The picture is decoded, set upright, resized and encoded in native memory:
+/// its pixels never become a Dart list.
+void thumbnail(String path, ImageFormat to, {required int width}) {
+  final bytes = File(path).readAsBytesSync();
+  // With minWidth a JPEG is decoded at 1/2, 1/4 or 1/8 of its size when that
+  // still leaves enough to resize from.
+  final image = NativeImage.decode(bytes, minWidth: width);
+  try {
+    image.resize(width: width);
+    final out = image.encode(to, quality: 80);
+    final newPath = 'example/roundtrip.thumbnail.${to.name}';
+    File(newPath).writeAsBytesSync(out);
+    print(
+      'wrote: $newPath (${image.width}x${image.height}, ${out.length} bytes)',
+    );
+  } finally {
+    image.dispose();
+  }
 }
 
 void _testCodec(ImageCodec codec, String path) {

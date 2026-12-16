@@ -86,6 +86,7 @@ final class PngBuild extends LibBuilder {
       sources: [
         p.join('native', 'png', 'ik_png.c'),
         p.join('native', 'png', 'ik_png.h'),
+        p.join('native', 'common', 'ik_geometry.h'),
         p.join('native', 'common', 'ik_pixel.h'),
       ],
       includes: includePaths,

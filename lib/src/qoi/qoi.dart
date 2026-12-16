@@ -2,6 +2,8 @@
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import '../core/glue_codec.dart';
 import '../core/imagekit_core.dart';
 
@@ -51,26 +53,22 @@ final class QoiCodec extends GlueCodec {
   ffi.Pointer<ffi.NativeFinalizerFunction> get nativeFree => _qoiFree;
 
   @override
-  Uint8List encode(
-    Uint8List pixels,
+  @internal
+  Uint8List encodeNative(
+    NativeBytes pixels,
     int width,
     int height, {
-    PixelFormat pixelFormat = PixelFormat.rgba,
-    Subsampling subsampling = Subsampling.s444,
-    int quality = 90,
-    int flags = Flags.none,
-    int? pitchBytes,
-  }) => encodeWith(
-    pixels,
-    width,
-    height,
-    pixelFormat,
-    pitchBytes,
-    (px, stride, out, outLen, err) => _ik_qoi_encode(
-      px,
+    required PixelFormat pixelFormat,
+    required int pitchBytes,
+    Subsampling? subsampling,
+    int? quality,
+    int? flags,
+  }) => runEncoder(
+    (out, outLen, err) => _ik_qoi_encode(
+      pixels,
       width,
       height,
-      stride,
+      pitchBytes,
       pixelFormat.value,
       out,
       outLen,

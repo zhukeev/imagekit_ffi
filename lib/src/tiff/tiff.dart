@@ -3,6 +3,7 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart' as cstr;
+import 'package:meta/meta.dart';
 
 import '../core/glue_codec.dart';
 import '../core/imagekit_core.dart';
@@ -94,17 +95,59 @@ final class TiffCodec extends GlueCodec {
     int? pitchBytes,
     TiffCompression compression = TiffCompression.deflate,
     int deflateLevel = 6,
-  }) => encodeWith(
+  }) => encodeCopy(
     pixels,
     width,
     height,
     pixelFormat,
     pitchBytes,
-    (px, stride, out, outLen, err) => _ik_tiff_encode(
+    (px, pitch) => _encode(
       px,
       width,
       height,
-      stride,
+      pixelFormat,
+      pitch,
+      compression,
+      deflateLevel,
+    ),
+  );
+
+  /// Encodes with the defaults of [encode]: deflate at level 6.
+  @override
+  @internal
+  Uint8List encodeNative(
+    NativeBytes pixels,
+    int width,
+    int height, {
+    required PixelFormat pixelFormat,
+    required int pitchBytes,
+    Subsampling? subsampling,
+    int? quality,
+    int? flags,
+  }) => _encode(
+    pixels,
+    width,
+    height,
+    pixelFormat,
+    pitchBytes,
+    TiffCompression.deflate,
+    6,
+  );
+
+  Uint8List _encode(
+    NativeBytes pixels,
+    int width,
+    int height,
+    PixelFormat pixelFormat,
+    int pitch,
+    TiffCompression compression,
+    int deflateLevel,
+  ) => runEncoder(
+    (out, outLen, err) => _ik_tiff_encode(
+      pixels,
+      width,
+      height,
+      pitch,
       pixelFormat.value,
       compression.value,
       deflateLevel,

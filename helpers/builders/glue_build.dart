@@ -23,6 +23,8 @@ final class GlueBuild {
     required this.assetName,
     required this.sources,
     this.headers = const [],
+    this.flags = const [],
+    this.libraries = const [],
   });
 
   final BuildInput input;
@@ -40,6 +42,12 @@ final class GlueBuild {
   /// Headers relative to the package root, tracked for rebuilds.
   final List<String> headers;
 
+  /// Extra compiler flags.
+  final List<String> flags;
+
+  /// System libraries to link, without the `lib` prefix (`m` for libm).
+  final List<String> libraries;
+
   bool isEnabledFor(OS os) {
     final block = LibDefines.resolveCodecBlock(input, key);
     if (!LibDefines.parseEnabled(block)) return false;
@@ -54,6 +62,8 @@ final class GlueBuild {
       assetName: assetName,
       sources: [...sources, ...headers],
       includes: [p.join(root, 'native')],
+      flags: flags,
+      libraries: libraries,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {'NDEBUG': null},
       optimizationLevel: OptimizationLevel.o3,

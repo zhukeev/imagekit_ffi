@@ -2,9 +2,11 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart' as cstr;
+import 'package:meta/meta.dart';
 
 import 'ffi_utils.dart';
 import 'imagekit_core.dart';
+import 'native_codec.dart';
 import 'rgba_transform.dart';
 
 typedef NativeBytes = ffi.Pointer<ffi.Uint8>;
@@ -25,9 +27,11 @@ typedef NativeLen = ffi.Pointer<ffi.Int64>;
 /// void ik_x_free(void *p);
 /// ```
 ///
-/// Subclasses bind those functions; this class does the memory handling.
-/// Results are returned without copying (see [FfiHelpers.adoptNative]).
-abstract base class GlueCodec extends ImageCodec with FfiHelpers {
+/// Subclasses bind those functions and implement [encodeNative] with
+/// [runEncoder]; this class does the memory handling.
+abstract base class GlueCodec extends ImageCodec
+    with FfiHelpers
+    implements NativeCodec {
   int nativeVersion(NativeBytes out, int cap);
 
   int nativeInfo(
@@ -51,7 +55,7 @@ abstract base class GlueCodec extends ImageCodec with FfiHelpers {
     int cap,
   );
 
-  /// The codec's `ik_x_free` as a finalizer.
+  /// The codec's `ik_x_free`.
   ffi.Pointer<ffi.NativeFinalizerFunction> get nativeFree;
 
   /// Codec-specific exception.
@@ -105,17 +109,41 @@ abstract base class GlueCodec extends ImageCodec with FfiHelpers {
     int flags = Flags.none,
   }) {
     final inp = copyToNative(data);
-    var out = ffi.nullptr.cast<ffi.Uint8>();
-    final err = allocBuf();
     try {
-      final hdr = headerOf(inp, data.length);
-      final outLen = hdr.width * hdr.height * pixelFormat.bytesPerPixel;
-      out = allocOut(outLen);
-      final rc = nativeDecode(
+      final picture = decodeNative(
         inp,
         data.length,
+        pixelFormat: pixelFormat,
+        flags: flags,
+      );
+      return adoptMalloced(
+        picture.pixels,
+        picture.width * picture.height * pixelFormat.bytesPerPixel,
+      );
+    } finally {
+      freeAll([inp]);
+    }
+  }
+
+  @override
+  @internal
+  NativePicture decodeNative(
+    NativeBytes data,
+    int length, {
+    required PixelFormat pixelFormat,
+    int? flags,
+    int minWidth = 0,
+    int minHeight = 0,
+  }) {
+    final hdr = headerOf(data, length);
+    final out = allocOut(hdr.width * hdr.height * pixelFormat.bytesPerPixel);
+    final err = allocBuf();
+    try {
+      final rc = nativeDecode(
+        data,
+        length,
         out,
-        0,
+        0, // tight pitch
         hdr.width,
         hdr.height,
         pixelFormat.value,
@@ -123,31 +151,54 @@ abstract base class GlueCodec extends ImageCodec with FfiHelpers {
         errCap,
       );
       if (rc != 0) throw error(rc, readCString(err));
-      final result = adoptMalloced(out, outLen);
-      out = ffi.nullptr; // now owned by `result`
-      return result;
+      return (pixels: out, width: hdr.width, height: hdr.height);
+    } catch (_) {
+      freeAll([out]);
+      rethrow;
     } finally {
-      freeAll([inp, out, err]);
+      freeAll([err]);
     }
   }
 
-  /// Validates the pixel buffer, copies it to native memory and runs
-  /// [call], which must invoke the codec's encode function with the given
-  /// pixels/stride and output slots. Returns the encoded bytes.
-  Uint8List encodeWith(
+  /// Encodes with the options every codec has. A codec with a different
+  /// default or with options of its own overrides this.
+  @override
+  Uint8List encode(
+    Uint8List pixels,
+    int width,
+    int height, {
+    PixelFormat pixelFormat = PixelFormat.rgba,
+    Subsampling subsampling = Subsampling.s444,
+    int quality = 90,
+    int flags = Flags.none,
+    int? pitchBytes,
+  }) => encodeCopy(
+    pixels,
+    width,
+    height,
+    pixelFormat,
+    pitchBytes,
+    (px, pitch) => encodeNative(
+      px,
+      width,
+      height,
+      pixelFormat: pixelFormat,
+      pitchBytes: pitch,
+      subsampling: subsampling,
+      quality: quality,
+      flags: flags,
+    ),
+  );
+
+  /// Validates the pixel buffer, copies it to native memory and runs [call]
+  /// on the copy and its row pitch. Returns what [call] returns.
+  Uint8List encodeCopy(
     Uint8List pixels,
     int width,
     int height,
     PixelFormat pixelFormat,
     int? pitchBytes,
-    int Function(
-      NativeBytes px,
-      int stride,
-      NativeOut out,
-      NativeLen outLen,
-      NativeBytes err,
-    )
-    call,
+    Uint8List Function(NativeBytes px, int pitch) call,
   ) {
     final pitch = checkEncodeArgs(
       pixels,
@@ -157,11 +208,23 @@ abstract base class GlueCodec extends ImageCodec with FfiHelpers {
       pitchBytes,
     );
     final inPtr = copyToNative(pixels, len: pitch * height);
+    try {
+      return call(inPtr, pitch);
+    } finally {
+      freeAll([inPtr]);
+    }
+  }
+
+  /// Runs [call], which must invoke the codec's encode function with the
+  /// given output slots, and returns the encoded bytes.
+  Uint8List runEncoder(
+    int Function(NativeOut out, NativeLen outLen, NativeBytes err) call,
+  ) {
     final outPtr = cstr.calloc<ffi.Pointer<ffi.Uint8>>();
     final outLen = cstr.calloc<ffi.Int64>();
     final err = allocBuf();
     try {
-      final rc = call(inPtr, pitch, outPtr, outLen, err);
+      final rc = call(outPtr, outLen, err);
       if (rc != 0) throw error(rc, readCString(err));
       final buf = outPtr.value;
       if (buf == ffi.nullptr) {
@@ -169,12 +232,12 @@ abstract base class GlueCodec extends ImageCodec with FfiHelpers {
       }
       return adoptNative(buf, outLen.value, nativeFree);
     } finally {
-      freeAll([inPtr, outPtr, outLen, err]);
+      freeAll([outPtr, outLen, err]);
     }
   }
 
-  /// Decodes to RGBA, applies the transform in Dart and re-encodes with the
-  /// codec's default options.
+  /// Decodes to RGBA, applies the transform and re-encodes with the codec's
+  /// default options. The pixels stay in native memory throughout.
   @override
   Uint8List transform(
     Uint8List data, {
@@ -186,11 +249,15 @@ abstract base class GlueCodec extends ImageCodec with FfiHelpers {
     int cropH = 0,
     int flags = Flags.none,
   }) {
-    final hdr = getHeader(data);
-    final t = transformRgba(
-      decode(data),
-      hdr.width,
-      hdr.height,
+    final inp = copyToNative(data);
+    final NativePicture decoded;
+    try {
+      decoded = decodeNative(inp, data.length, pixelFormat: PixelFormat.rgba);
+    } finally {
+      freeAll([inp]);
+    }
+    final turned = transformNativeRgba(
+      decoded,
       op: op,
       options: options,
       cropX: cropX,
@@ -198,6 +265,16 @@ abstract base class GlueCodec extends ImageCodec with FfiHelpers {
       cropW: cropW,
       cropH: cropH,
     );
-    return encode(t.pixels, t.width, t.height);
+    try {
+      return encodeNative(
+        turned.pixels,
+        turned.width,
+        turned.height,
+        pixelFormat: PixelFormat.rgba,
+        pitchBytes: turned.width * 4,
+      );
+    } finally {
+      freeOutput(turned.pixels, turned.width * turned.height * 4);
+    }
   }
 }

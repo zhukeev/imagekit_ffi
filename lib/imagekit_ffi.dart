@@ -13,3 +13,4 @@ export 'src/avif/avif.dart' show AvifCodec, AvifException;
 export 'src/jxl/jxl.dart' show JxlCodec, JxlException;
 export 'src/core/rgba_transform.dart' show transformRgba;
 export 'src/formats.dart' show ImageFormat;
+export 'src/native_image.dart' show NativeImage, ResizeFilter, ResizeFit;
