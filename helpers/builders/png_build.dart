@@ -16,7 +16,11 @@ final class PngBuild extends LibBuilder {
     : defines = PngDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final PngDefines defines;
+
+  @override
+  String get assetName => 'src/png/png_kit.dart';
 
   @override
   Future<void> runBuild() async {
@@ -80,7 +84,7 @@ final class PngBuild extends LibBuilder {
     // On Windows, use the static CRT (/MT) to match the static libs.
     final cb = CBuilder.library(
       name: '${input.packageName}_png',
-      assetName: 'src/png/png_kit.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'png', 'ik_png.c'),
         p.join('native', 'png', 'ik_png.h'),

@@ -3,10 +3,12 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:code_assets/code_assets.dart';
-import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
+
+import '../defines/defines.dart';
+import '../download.dart';
 
 /// Paths of a CMake install produced by the `build*Static` helpers.
 ///
@@ -26,6 +28,17 @@ abstract class LibBuilder {
   final BuildInput input;
   final BuildOutputBuilder output;
   final Logger logger;
+
+  /// What user_defines say about this library.
+  LibDefines get defines;
+
+  /// The Dart library holding the `@Native` bindings the built library is
+  /// bundled for, such as `src/png/png_kit.dart`.
+  String get assetName;
+
+  /// Why this library is built from source and not downloaded ready-made,
+  /// in a few words. Repeated in the error when the tools are missing.
+  String? whySource;
 
   /// Entry point to perform the build. Subclasses implement details.
   Future<void> runBuild();
@@ -67,39 +80,25 @@ abstract class LibBuilder {
 
   /* ---------------------------- Networking/IO ----------------------------- */
 
-  static String _sha256Of(File f) =>
-      sha256.convert(f.readAsBytesSync()).toString();
+  static String _sha256Of(File f) => sha256OfFile(f);
 
-  /// Downloads [url] into [dst]. When [expectedSha256] is given the file is
-  /// verified and deleted on mismatch.
+  /// Downloads [url] into [dst]. With [expectedSha256] the file is verified,
+  /// and nothing is left at [dst] when the digest differs.
   Future<File> downloadTo(File dst, Uri url, {String? expectedSha256}) async {
     logger.info('Downloading $url → ${dst.path}');
-    dst.parent.createSync(recursive: true);
-    final client = HttpClient();
     try {
-      final req = await client.getUrl(url);
-      final res = await req.close();
-      if (res.statusCode != 200) {
-        // Drain so the connection is released before we bail out.
-        await res.drain<void>();
-        throw StateError('Failed to download $url (HTTP ${res.statusCode}).');
-      }
-      final sink = dst.openWrite();
-      await res.pipe(sink);
-    } finally {
-      client.close(force: true);
+      await downloadFile(
+        url,
+        dst,
+        expectedSha256: expectedSha256,
+        log: logger.info,
+      );
+    } on DigestMismatch catch (e) {
+      throw BuildError(message: '$e');
+    } on DownloadFailed catch (e) {
+      throw InfraError(message: '$e');
     }
-
     if (expectedSha256 != null && expectedSha256.isNotEmpty) {
-      final actual = _sha256Of(dst);
-      if (actual.toLowerCase() != expectedSha256.toLowerCase()) {
-        try {
-          await dst.delete();
-        } catch (_) {}
-        throw StateError(
-          'SHA-256 mismatch for $url\n  expected: $expectedSha256\n  actual:   $actual',
-        );
-      }
       logger.info('SHA-256 verified for ${dst.path}');
     }
     return dst;
@@ -547,10 +546,11 @@ abstract class LibBuilder {
             '${missing.map((t) => t == 'cmake' ? 'Kitware.CMake' : 'Ninja-build.Ninja').join(' ')}',
       _ => 'install ${missing.join(' and ')}',
     };
+    final why = whySource == null ? '' : ' ($whySource)';
     throw BuildError(
       message:
-          '${input.packageName} builds its native libraries from source and '
-          'did not find ${missing.join(' and ')} on PATH.\n'
+          '${input.packageName} builds this native library from source$why '
+          'and did not find ${missing.join(' and ')} on PATH.\n'
           '  To install: $install\n'
           'Then run the build again.',
     );
@@ -904,6 +904,37 @@ abstract class LibBuilder {
     };
   }
 
+  /// The root of the Android NDK the third-party libraries are built with,
+  /// or null when none is found. [sdkRoot] and [ndkRoot] are what
+  /// user_defines say, if anything.
+  String? androidNdk({String? sdkRoot, String? ndkRoot}) {
+    final cc = input.config.code.cCompiler;
+    return resolveAndroidPaths(
+      definesSdkRoot: sdkRoot,
+      definesNdkRoot: ndkRoot,
+      androidProjectDir: Directory(
+        p.join(p.fromUri(input.packageRoot), 'android'),
+      ),
+      ccPath: cc == null ? null : p.fromUri(cc.compiler),
+      arPath: cc == null ? null : p.fromUri(cc.archiver),
+      ldPath: cc == null ? null : p.fromUri(cc.linker),
+    ).ndkRoot;
+  }
+
+  /// A program of the NDK's LLVM toolchain, such as `yasm`, or null when
+  /// the NDK at [ndk] does not have it.
+  String? androidNdkTool(String ndk, String name) {
+    final hosts = Directory(p.join(ndk, 'toolchains', 'llvm', 'prebuilt'));
+    if (!hosts.existsSync()) return null;
+    for (final host in hosts.listSync().whereType<Directory>()) {
+      for (final exe in [name, '$name.exe']) {
+        final tool = File(p.join(host.path, 'bin', exe));
+        if (tool.existsSync()) return tool.path;
+      }
+    }
+    return null;
+  }
+
   /// [apiLevel] null → the hook's `targetNdkApi` (the app's minSdk).
   Future<InstallPaths> buildAndroidStatic({
     required String srcDir,
@@ -914,30 +945,14 @@ abstract class LibBuilder {
     int? apiLevel,
     List<String> extraDefs = const [],
   }) async {
-    final cc = input.config.code.cCompiler;
-    final ccPath = cc == null ? null : p.fromUri(cc.compiler);
-    final arPath = cc == null ? null : p.fromUri(cc.archiver);
-    final ldPath = cc == null ? null : p.fromUri(cc.linker);
-
-    final packageRootPath = p.fromUri(input.packageRoot);
-    final android = resolveAndroidPaths(
-      definesSdkRoot: androidSdkRoot,
-      definesNdkRoot: androidNdkRoot,
-      androidProjectDir: Directory(p.join(packageRootPath, 'android')),
-      ccPath: ccPath,
-      arPath: arPath,
-      ldPath: ldPath,
-    );
-
-    if (android.ndkRoot == null) {
+    final ndk = androidNdk(sdkRoot: androidSdkRoot, ndkRoot: androidNdkRoot);
+    if (ndk == null) {
       throw StateError(
         'Android NDK not found. Set hooks.user_defines.<lib>.android.ndk_root '
         'or export ANDROID_NDK_HOME / ANDROID_NDK_ROOT, or install side-by-side '
         'NDK under ANDROID_SDK_ROOT/ndk/.',
       );
     }
-
-    final ndk = android.ndkRoot!;
 
     final abi = abiForAndroid(input.config.code.targetArchitecture);
     final api = apiLevel ?? input.config.code.android.targetNdkApi;

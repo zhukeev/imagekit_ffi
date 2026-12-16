@@ -29,7 +29,11 @@ final class GifBuild extends LibBuilder {
     : defines = GifDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final GifDefines defines;
+
+  @override
+  String get assetName => 'src/gif/gif.dart';
 
   @override
   Future<void> runBuild() async {
@@ -47,7 +51,7 @@ final class GifBuild extends LibBuilder {
 
     await CBuilder.library(
       name: '${input.packageName}_gif',
-      assetName: 'src/gif/gif.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'gif', 'ik_gif.c'),
         p.join('native', 'gif', 'ik_gif.h'),

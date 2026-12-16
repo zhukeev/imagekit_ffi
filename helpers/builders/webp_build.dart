@@ -15,7 +15,11 @@ final class WebpBuild extends LibBuilder {
     : defines = WebpDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final WebpDefines defines;
+
+  @override
+  String get assetName => 'src/webp/webp.dart';
 
   @override
   Future<void> runBuild() async {
@@ -175,7 +179,7 @@ final class WebpBuild extends LibBuilder {
     final os = input.config.code.targetOS;
     final cb = CBuilder.library(
       name: '${input.packageName}_webp',
-      assetName: 'src/webp/webp.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'webp', 'ik_webp.c'),
         p.join('native', 'webp', 'ik_webp_anim.c'),

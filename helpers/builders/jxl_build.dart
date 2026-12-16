@@ -46,7 +46,11 @@ final class JxlBuild extends LibBuilder {
     : defines = JxlDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final JxlDefines defines;
+
+  @override
+  String get assetName => 'src/jxl/jxl.dart';
 
   @override
   Future<void> runBuild() async {
@@ -134,7 +138,7 @@ final class JxlBuild extends LibBuilder {
     };
     await CBuilder.library(
       name: '${input.packageName}_jxl',
-      assetName: 'src/jxl/jxl.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'jxl', 'ik_jxl.c'),
         p.join('native', 'jxl', 'ik_jxl.h'),

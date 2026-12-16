@@ -17,7 +17,11 @@ final class TiffBuild extends LibBuilder {
     : defines = TiffDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final TiffDefines defines;
+
+  @override
+  String get assetName => 'src/tiff/tiff.dart';
 
   @override
   Future<void> runBuild() async {
@@ -84,7 +88,7 @@ final class TiffBuild extends LibBuilder {
     final isWindows = os == OS.windows;
     await CBuilder.library(
       name: '${input.packageName}_tiff',
-      assetName: 'src/tiff/tiff.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'tiff', 'ik_tiff.c'),
         p.join('native', 'tiff', 'ik_tiff.h'),

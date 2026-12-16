@@ -15,7 +15,11 @@ final class TurboJpegBuild extends LibBuilder {
     : defines = TJDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final TJDefines defines;
+
+  @override
+  String get assetName => 'src/jpeg/turbo_jpeg.dart';
 
   @override
   Future<void> runBuild() async {
@@ -50,8 +54,14 @@ final class TurboJpegBuild extends LibBuilder {
       androidSdkRoot: defines.androidSdkRoot,
       androidNdkRoot: defines.androidNdkRoot,
       androidApiLevel: defines.androidApiLevel,
-      // Disable SIMD on Windows to avoid CPU detection issues with CMake/Ninja
-      windowsExtraDefs: const ['-DWITH_SIMD=OFF'],
+      // On Windows x64 the SIMD code is assembled by nasm, which a Windows
+      // machine seldom has: without it, plain C. The ready-made libraries
+      // are built with nasm and are checked to carry the SIMD code.
+      windowsExtraDefs: [
+        if (input.config.code.targetArchitecture != Architecture.x64 ||
+            which('nasm', Platform.environment) == 'nasm')
+          '-DWITH_SIMD=OFF',
+      ],
     );
 
     final includePaths = <String>[built['include']!];
@@ -71,7 +81,7 @@ final class TurboJpegBuild extends LibBuilder {
 
     final cb = CBuilder.library(
       name: '${input.packageName}_turbo_jpeg',
-      assetName: 'src/jpeg/turbo_jpeg.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'jpeg', 'turbo_jpeg.c'),
         p.join('native', 'jpeg', 'turbo_jpeg.h'),

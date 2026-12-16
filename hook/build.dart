@@ -2,14 +2,16 @@ import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
 import 'package:logging/logging.dart';
 
-import '../helpers/builders/turbo_jpeg_build.dart';
-import '../helpers/builders/png_build.dart';
-import '../helpers/builders/webp_build.dart';
-import '../helpers/builders/glue_build.dart';
-import '../helpers/builders/gif_build.dart';
-import '../helpers/builders/tiff_build.dart';
 import '../helpers/builders/avif_build.dart';
+import '../helpers/builders/gif_build.dart';
+import '../helpers/builders/glue_build.dart';
 import '../helpers/builders/jxl_build.dart';
+import '../helpers/builders/lib_builder.dart';
+import '../helpers/builders/png_build.dart';
+import '../helpers/builders/tiff_build.dart';
+import '../helpers/builders/turbo_jpeg_build.dart';
+import '../helpers/builders/webp_build.dart';
+import '../helpers/prebuilt.dart';
 
 Future<void> main(List<String> args) => build(args, (input, output) async {
   hierarchicalLoggingEnabled = true;
@@ -19,106 +21,95 @@ Future<void> main(List<String> args) => build(args, (input, output) async {
 
   final os = input.config.code.targetOS;
 
-  // 1) libjpeg-turbo glue
-  final tj = TurboJpegBuild(input, output);
+  // Third-party libraries behind our glue code, built with CMake.
+  final thirdParty = <LibBuilder>[
+    TurboJpegBuild(input, output), // libjpeg-turbo
+    PngBuild(input, output), // libpng
+    WebpBuild(input, output), // libwebp
+    GifBuild(input, output), // giflib, compiled into the glue library
+    TiffBuild(input, output), // libtiff (+ zlib)
+    AvifBuild(input, output), // libavif (+ libaom)
+    JxlBuild(input, output), // libjxl (+ highway, brotli, lcms2)
+  ].where((lib) => lib.defines.isEnabledForOs(os)).toList();
 
-  if (tj.defines.isEnabledForOs(os)) {
-    await tj.runBuild();
-    log.info('TurboJPEG glue built');
-  }
-
-  // 2) libpng glue
-  final png = PngBuild(input, output);
-  if (png.defines.isEnabledForOs(os)) {
-    await png.runBuild();
-    log.info('libpng glue built');
-  }
-
-  // 3) webp glue
-  final webp = WebpBuild(input, output);
-  if (webp.defines.isEnabledForOs(os)) {
-    await webp.runBuild();
-    log.info('webp glue built');
-  }
-
-  // 4) giflib (compiled into the glue library)
-  final gif = GifBuild(input, output);
-  if (gif.defines.isEnabledForOs(os)) {
-    await gif.runBuild();
-    log.info('gif glue built');
-  }
-
-  // 5) libtiff (+ zlib)
-  final tiff = TiffBuild(input, output);
-  if (tiff.defines.isEnabledForOs(os)) {
-    await tiff.runBuild();
-    log.info('tiff glue built');
-  }
-
-  // 6) libavif (+ libaom)
-  final avif = AvifBuild(input, output);
-  if (avif.defines.isEnabledForOs(os)) {
-    await avif.runBuild();
-    log.info('avif glue built');
-  }
-
-  // 7) libjxl (+ highway, brotli, lcms2)
-  final jxl = JxlBuild(input, output);
-  if (jxl.defines.isEnabledForOs(os)) {
-    await jxl.runBuild();
-    log.info('jxl glue built');
-  }
-
-  // 8) codecs that are only our own C code
-  for (final glue in [
+  final ownCode = [
+    // Codecs that are only our own C code.
+    for (final codec in [
+      GlueBuild(
+        input,
+        output,
+        key: 'bmp',
+        assetName: 'src/bmp/bmp.dart',
+        sources: ['native/bmp/ik_bmp.c'],
+        headers: ['native/bmp/ik_bmp.h', 'native/common/ik_pixel.h'],
+      ),
+      GlueBuild(
+        input,
+        output,
+        key: 'qoi',
+        assetName: 'src/qoi/qoi.dart',
+        sources: ['native/qoi/ik_qoi.c'],
+        headers: [
+          'native/qoi/ik_qoi.h',
+          'native/qoi/third_party/qoi.h',
+          'native/common/ik_pixel.h',
+        ],
+      ),
+    ])
+      if (codec.isEnabledFor(os)) codec,
+    // Pixel operations: rotate, flip, crop, resize. Always there, whatever
+    // user_defines say: `transform` of every codec but JPEG goes through it.
     GlueBuild(
       input,
       output,
-      key: 'bmp',
-      assetName: 'src/bmp/bmp.dart',
-      sources: ['native/bmp/ik_bmp.c'],
-      headers: ['native/bmp/ik_bmp.h', 'native/common/ik_pixel.h'],
-    ),
-    GlueBuild(
-      input,
-      output,
-      key: 'qoi',
-      assetName: 'src/qoi/qoi.dart',
-      sources: ['native/qoi/ik_qoi.c'],
+      key: 'ops',
+      assetName: 'src/ops/ops.dart',
+      sources: ['native/ops/ik_ops.c', 'native/ops/ik_orientation.c'],
       headers: [
-        'native/qoi/ik_qoi.h',
-        'native/qoi/third_party/qoi.h',
+        'native/ops/ik_ops.h',
+        'native/ops/third_party/stb_image_resize2.h',
         'native/common/ik_pixel.h',
+        'native/common/ik_geometry.h',
       ],
+      flags: [
+        // The resizer gives the same pixels on every platform only when a
+        // multiply and an add are not fused into one instruction. MSVC does
+        // not fuse them by default.
+        if (os != OS.windows) '-ffp-contract=off',
+      ],
+      libraries: [if (os == OS.android || os == OS.linux) 'm'],
     ),
-  ]) {
-    if (glue.isEnabledFor(os)) {
-      await glue.runBuild();
-      log.info('${glue.key} glue built');
-    }
-  }
+  ];
 
-  // 9) pixel operations: rotate, flip, crop, resize. Always built, whatever
-  // user_defines say: `transform` of every codec but JPEG goes through it.
-  await GlueBuild(
-    input,
-    output,
-    key: 'ops',
-    assetName: 'src/ops/ops.dart',
-    sources: ['native/ops/ik_ops.c', 'native/ops/ik_orientation.c'],
-    headers: [
-      'native/ops/ik_ops.h',
-      'native/ops/third_party/stb_image_resize2.h',
-      'native/common/ik_pixel.h',
-      'native/common/ik_geometry.h',
-    ],
-    flags: [
-      // The resizer gives the same pixels on every platform only when a
-      // multiply and an add are not fused into one instruction. MSVC does
-      // not fuse them by default.
-      if (os != OS.windows) '-ffp-contract=off',
-    ],
-    libraries: [if (os == OS.android || os == OS.linux) 'm'],
-  ).runBuild();
-  log.info('ops built');
+  // Ready-made libraries first: with them an app builds without CMake,
+  // Ninja or a C compiler. The downloads run side by side; what has no
+  // ready-made library, or is asked for in another version, is built from
+  // source below.
+  final prebuilt = Prebuilt(input, output, logger: log);
+  final ready = await Future.wait([
+    for (final lib in thirdParty)
+      prebuilt.fetch(lib.assetName, stock: lib.defines.isStock),
+    for (final glue in ownCode) prebuilt.fetch(glue.assetName),
+  ]);
+
+  var at = 0;
+  for (final lib in thirdParty) {
+    final file = ready[at++];
+    if (file != null) {
+      prebuilt.bundle(lib.assetName, file);
+      continue;
+    }
+    lib.whySource = prebuilt.reasons[lib.assetName];
+    await lib.runBuild();
+    log.info('${lib.assetName} built');
+  }
+  for (final glue in ownCode) {
+    final file = ready[at++];
+    if (file != null) {
+      prebuilt.bundle(glue.assetName, file);
+      continue;
+    }
+    await glue.runBuild();
+    log.info('${glue.key} built');
+  }
 });
