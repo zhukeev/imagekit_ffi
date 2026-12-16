@@ -34,9 +34,9 @@ typedef AnimEncodeCall =
 
 /// Memory handling shared by animated codecs.
 mixin AnimationFfi on FfiHelpers {
-  /// Runs [call] and wraps the result without copying the frames: all frames
-  /// are views into one native buffer, freed by [free] once none is
-  /// reachable. Durations are copied and released with [freeNow].
+  /// Runs [call] and returns its result. The frames are views into one
+  /// list, a copy of the native buffer, which is released with [free];
+  /// the durations are copied and released with [freeNow].
   ImageAnimation decodeAnimationWith(
     Uint8List data,
     AnimDecodeCall call, {

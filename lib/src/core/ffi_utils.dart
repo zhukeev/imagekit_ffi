@@ -119,11 +119,21 @@ int checkPixelArgs(
   return pitch;
 }
 
-/// Returns [p] (from [allocOutput] with the same [len]) as a list without
-/// copying; the memory is freed when the list is garbage collected.
+/// Returns the [len] bytes at [p] (from [allocOutput] with the same [len])
+/// as a list, and frees [p].
+///
+/// The bytes are copied into the Dart heap. A view of the native memory
+/// with a finalizer would save that copy, and 0.1.0 returned one, but such
+/// a list must not leave its isolate through `Isolate.exit`, which is how
+/// `Isolate.run` and Flutter's `compute` return a result: the finalizer runs
+/// when the isolate exits, and the receiver holds a list over freed memory.
 Uint8List adoptOutput(ffi.Pointer<ffi.Uint8> p, int len) {
   checkOutputGuard(p, len);
-  return p.asTypedList(len, finalizer: cstr.malloc.nativeFree);
+  try {
+    return Uint8List.fromList(p.asTypedList(len));
+  } finally {
+    cstr.malloc.free(p);
+  }
 }
 
 mixin FfiHelpers on ImageCodec {
@@ -158,19 +168,27 @@ mixin FfiHelpers on ImageCodec {
   /// failure.
   ffi.Pointer<ffi.Uint8> allocOut(int len) => allocOutput(len);
 
-  /// Returns [p] (from [allocOut] with the same [len]) as a list without
-  /// copying; the memory is freed when the list is garbage collected.
+  /// Returns the bytes at [p] (from [allocOut] with the same [len]) as a
+  /// list, and frees [p]: see [adoptOutput].
   Uint8List adoptMalloced(ffi.Pointer<ffi.Uint8> p, int len) =>
       adoptOutput(p, len);
 
-  /// Returns a buffer allocated by a native encoder as a list without
-  /// copying; [free] (the codec's own free function) runs when the list is
-  /// garbage collected.
+  /// Returns the [len] bytes a native encoder allocated at [p] as a list,
+  /// and frees them with [free], the codec's own free function. The bytes
+  /// are copied, for the reason given at [adoptOutput].
   Uint8List adoptNative(
     ffi.Pointer<ffi.Uint8> p,
     int len,
     ffi.Pointer<ffi.NativeFinalizerFunction> free,
-  ) => p.asTypedList(len, finalizer: free);
+  ) {
+    try {
+      return Uint8List.fromList(p.asTypedList(len));
+    } finally {
+      free.asFunction<void Function(ffi.Pointer<ffi.Void>)>(isLeaf: true)(
+        p.cast(),
+      );
+    }
+  }
 
   String readCString(ffi.Pointer<ffi.Uint8> p) =>
       p.cast<cstr.Utf8>().toDartString();

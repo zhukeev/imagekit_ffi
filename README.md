@@ -458,7 +458,7 @@ hooks:
 
 ## Performance Tips
 
-- Decode and encode results are returned without copying: they wrap native memory that is freed when the list is garbage collected.
+- `decode` and `encode` return ordinary Dart lists, copied out of native memory once. They are safe to return from `Isolate.run` and from Flutter's `compute`.
 - PNG picks its zlib level and strategy from the picture: see [PNG Encode Settings](#png-encode-settings). Avoid `compressionLevel: 9` unless size matters most: it is many times slower for a few percent.
 - Measure on your own images with `dart run benchmark/codec_benchmark.dart path/to/image.png`.
 - WebP `method: 2` halves the encoding time for about 7 % larger files: see [WebP Encode Settings](#webp-encode-settings).

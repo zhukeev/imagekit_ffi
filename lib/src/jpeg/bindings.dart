@@ -238,7 +238,7 @@ external int _tjx_transform_simple(
 )
 external void _tjx_free(ffi.Pointer<ffi.Uint8> p);
 
-/// [_tjx_free] as a finalizer for buffers handed to Dart without copying.
+/// [_tjx_free] as a pointer, for `FfiHelpers.adoptNative`.
 final ffi.Pointer<ffi.NativeFinalizerFunction> _tjxFreeFinalizer =
     ffi.Native.addressOf<
           ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Uint8>)>

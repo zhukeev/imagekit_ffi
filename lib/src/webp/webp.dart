@@ -13,7 +13,7 @@
 //   - Lossy WebP is always 4:2:0, whatever `subsampling` says.
 //   - 4:4:4 (no subsampling) means lossless, unless `WebpKit.lossless` is set.
 //   - `flags` currently unused but kept for API symmetry.
-//   - Returned buffers wrap native memory, freed by a finalizer.
+//   - Returned buffers are copies; the native memory is freed at once.
 //
 // Errors throw `ImageKitException(code, message)`.
 

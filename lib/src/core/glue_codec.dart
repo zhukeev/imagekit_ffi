@@ -28,8 +28,7 @@ typedef NativeLen = ffi.Pointer<ffi.Int64>;
 /// ```
 ///
 /// Subclasses bind those functions and implement [encodeNative] with
-/// [runEncoder]; this class does the memory handling. Results are returned
-/// without copying (see [FfiHelpers.adoptNative]).
+/// [runEncoder]; this class does the memory handling.
 abstract base class GlueCodec extends ImageCodec
     with FfiHelpers
     implements NativeCodec {
@@ -56,7 +55,7 @@ abstract base class GlueCodec extends ImageCodec
     int cap,
   );
 
-  /// The codec's `ik_x_free` as a finalizer.
+  /// The codec's `ik_x_free`.
   ffi.Pointer<ffi.NativeFinalizerFunction> get nativeFree;
 
   /// Codec-specific exception.
