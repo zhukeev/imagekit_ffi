@@ -17,7 +17,7 @@ import 'package:code_assets/code_assets.dart';
 import '../hook/build.dart' as hook;
 
 /// Libraries the hook builds when nothing is disabled in `user_defines`.
-const _expectedLibraries = 9;
+const _expectedLibraries = 10;
 
 Future<void> main(List<String> args) async {
   if (args.length < 2 || args.length > 3) {
