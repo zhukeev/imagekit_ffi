@@ -1,7 +1,7 @@
 # imagekit_ffi
 
 High-performance image codecs and manipulations for Flutter/Dart via Native Assets + FFI.  
-Encode and decode **JPEG**, **PNG**, **WebP**, **GIF**, **AVIF**, **JPEG XL**, **TIFF**, **BMP** and **QOI**, with animation for WebP, GIF, AVIF and JPEG XL. Resize, rotate, flip and crop a picture in native memory with `NativeImage`. All native libraries are built from pinned sources. Works on Android, iOS, macOS, Windows, and Linux.
+Encode and decode **JPEG**, **PNG**, **WebP**, **GIF**, **AVIF**, **JPEG XL**, **TIFF**, **BMP** and **QOI**, with animation for WebP, GIF, AVIF and JPEG XL. Resize, rotate, flip and crop a picture in native memory with `NativeImage`. All native libraries are built from pinned sources and installed ready-made, without a C toolchain. Works on Android, iOS, macOS, Windows, and Linux.
 
 > SDK constraint: `>=3.10.1 <4.0.0`
 
@@ -64,7 +64,38 @@ dependencies:
   imagekit_ffi: ^<latest>
 ```
 
-Nothing else is required for typical apps. The plugin builds and bundles the native libraries for your targets using Flutter’s Native Assets.
+Nothing else is required for typical apps. On the first build the package's build hook downloads ready-made native libraries for your targets and Flutter or Dart bundles them with the app: no C compiler, CMake or Ninja is needed.
+
+### What is downloaded
+
+- Ten libraries per target (one per codec plus the pixel operations) from the GitHub release named in the package (`native-<digest>`), each checked against the SHA-256 recorded in the published package before it is used. A file with another checksum stops the build; it is never used and never replaced by a source build.
+- Only the codecs you enable are downloaded. Files are kept in your app's `.dart_tool`, so the next build does not download them again.
+- Targets: Android arm64, armeabi-v7a and x86_64 (API 24+, aligned for 16 KB pages), iOS 13+ device and simulator (arm64 and x86_64), macOS 10.15+ (arm64 and x86_64; 11.0 on Apple silicon), Linux x86_64 and arm64 (glibc 2.28+), Windows x64.
+- Size of all ten libraries, uncompressed, per target: Android arm64 14.1 MB, armeabi-v7a 9.8 MB, x86_64 19.2 MB; iOS device 12.6 MB; macOS arm64 12.9 MB, x86_64 19.0 MB. AVIF (libaom, encoder and decoder) is about half of it and JPEG XL a third; JPEG, PNG, WebP and the pixel operations together are 1.3–2.4 MB. Leave out a codec you do not use (see [Configure Native Builds](#configure-native-builds-enabledisable--sources)): it is then neither downloaded nor bundled.
+
+The libraries are built from the same pinned sources by the "Prebuilt libraries" workflow of this repository, with SIMD on (the build fails otherwise), and the release carries `SHA256SUMS` and a GitHub provenance attestation (`gh attestation verify <file> --repo zhukeev/imagekit_ffi`).
+
+### Building from source instead
+
+Every library is built from source, as before 0.3.0, when:
+
+- you set `prebuilt: false`, or a library has its own `version`, `source`, `tarball_uri`, `sha256` or `android.api_level` (see [Configure Native Builds](#configure-native-builds-enabledisable--sources));
+- there is no ready-made library for the target: Windows arm64, Linux on musl or with a glibc older than 2.28, an Android `minSdk` below 24, iOS below 13 or macOS below 10.15;
+- the release cannot be reached (no network): the build says so and goes on from source.
+
+```yaml
+hooks:
+  user_defines:
+    imagekit_ffi:
+      prebuilt: false          # build everything from source
+      # prebuilt_url: https://mirror.example.com/imagekit/   # or download from a mirror of the release
+```
+
+A source build needs CMake and Ninja on `PATH` (`brew install cmake ninja`, `sudo apt-get install cmake ninja-build`, `winget install Kitware.CMake Ninja-build.Ninja`), a C/C++ toolchain (Xcode, the Android NDK, Visual Studio with the C++ workload, or clang on Linux) and, for SIMD in AVIF on x86 and in JPEG on Windows, `nasm`. Without CMake or Ninja the build stops and says what to install. The first source build takes minutes per target; the build trees go to `.dart_tool/hooks_runner/shared/imagekit_ffi/build/nb` in your app (`build_dir` in `user_defines` names another directory).
+
+### Command-line apps
+
+`dart run` and `dart test` run the build hook. `dart compile exe` does not, and the executable it makes cannot find the libraries: use `dart build cli`, which puts the executable and the libraries in `build/cli/<os>_<arch>/bundle`.
 
 ---
 
@@ -540,14 +571,20 @@ hooks:
 - **“cannot locate symbol: pow” on Android:**  
   If you vendor/build your own libwebp and see a runtime `pow` resolution error, ensure it’s linked with the C math library (`-lm`). The plugin’s default build wires this in for Android/Linux when needed.
 
-- **Windows:** Requires Visual Studio (2019/2022/2026) with the C++ workload, plus CMake and Ninja on `PATH`.
-  Libraries are built with MSVC and the static CRT (`/MT`); x64 and ARM64 targets are supported.
+- **Windows:** x64 uses the ready-made libraries. ARM64, and a source build on x64, need Visual Studio (2019/2022/2026) with the C++ workload, plus CMake and Ninja on `PATH`.
+  Libraries are built with MSVC and the static CRT (`/MT`).
 
 - **iOS/macOS:** Native Assets bundle the libraries; no extra steps. If you ever see a `*.dylib not found` error, clean the build and reinstall the app to refresh the Native Assets bundle.
 
 ---
 
 ## Troubleshooting
+
+- **`did not find cmake and ninja on PATH`**
+  - The libraries are being built from source; the message says why (for example `prebuilt: false`, or a target without ready-made libraries). Install the tools it names, or remove what asks for a source build.
+
+- **`does not have the checksum this version of imagekit_ffi was published with`**
+  - The downloaded file is not the one the package was published with. With `prebuilt_url`, the mirror serves other files. Without it, report it at the issue tracker; `prebuilt: false` builds from source meanwhile.
 
 - **`dlopen failed: library "<name>.so" not found`**
   - Ensure you’re running a device/ABI you built for.
@@ -577,7 +614,7 @@ hooks:
 
 ## Roadmap
 
-- Run the test suite on Android and iOS. Every library builds for both (arm64, armeabi-v7a and x86_64 on Android; device and simulator on iOS), and the tests run on macOS, Linux and Windows; GIF, TIFF, AVIF, JPEG XL, BMP and QOI have not been run on a phone yet. A codec you do not need can be left out of the build: see [Configure Native Builds](#configure-native-builds-enabledisable--sources).
+- Run the full test suite on Android and iOS. CI runs every codec once, encode and decode, in an app on an Android x86_64 emulator and an iOS simulator; the tests run on macOS, Linux and Windows; nothing has been run on a physical phone yet. A codec you do not need can be left out of the build: see [Configure Native Builds](#configure-native-builds-enabledisable--sources).
 - HEIC is not planned: the HEVC patents and the GPL x265 encoder make it a poor fit for an MIT package.
 
 ---
