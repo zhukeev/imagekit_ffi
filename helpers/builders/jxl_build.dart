@@ -46,15 +46,18 @@ final class JxlBuild extends LibBuilder {
     : defines = JxlDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final JxlDefines defines;
+
+  @override
+  String get assetName => 'src/jxl/jxl.dart';
 
   @override
   Future<void> runBuild() async {
     final os = input.config.code.targetOS;
     logger.info('$_logTag: libjxl ${defines.version} → $os');
     final root = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(root, '.dart_tool', 'native_build', 'jxl'))
-      ..createSync(recursive: true);
+    final ws = workspace('jxl');
 
     final srcDir = await stageSources(
       ws: ws,
@@ -135,7 +138,7 @@ final class JxlBuild extends LibBuilder {
     };
     await CBuilder.library(
       name: '${input.packageName}_jxl',
-      assetName: 'src/jxl/jxl.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'jxl', 'ik_jxl.c'),
         p.join('native', 'jxl', 'ik_jxl.h'),
@@ -154,10 +157,13 @@ final class JxlBuild extends LibBuilder {
         'brotlicommon',
         ...cxx,
         if (os == OS.android || os == OS.linux) 'm',
+        // highway reports a failed check to the Android log.
+        if (os == OS.android) 'log',
         // On Android pthreads are part of libc: there is no libpthread.
         if (os == OS.linux) 'pthread',
       ],
       libraryDirectories: [libDir],
+      flags: linkFlags,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {
         'NDEBUG': null,

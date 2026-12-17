@@ -28,15 +28,18 @@ final class AvifBuild extends LibBuilder {
     : defines = AvifDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final AvifDefines defines;
+
+  @override
+  String get assetName => 'src/avif/avif.dart';
 
   @override
   Future<void> runBuild() async {
     final os = input.config.code.targetOS;
     logger.info('$_logTag: libavif ${defines.version} → $os');
     final root = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(root, '.dart_tool', 'native_build', 'avif'))
-      ..createSync(recursive: true);
+    final ws = workspace('avif');
 
     final aom = await _buildAom(ws);
 
@@ -79,7 +82,7 @@ final class AvifBuild extends LibBuilder {
     final isWindows = os == OS.windows;
     await CBuilder.library(
       name: '${input.packageName}_avif',
-      assetName: 'src/avif/avif.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'avif', 'ik_avif.c'),
         p.join('native', 'avif', 'ik_avif.h'),
@@ -94,6 +97,7 @@ final class AvifBuild extends LibBuilder {
         if (os == OS.linux) 'pthread',
       ],
       libraryDirectories: [built['lib']!, aom.libDir],
+      flags: linkFlags,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {'NDEBUG': null},
       optimizationLevel: OptimizationLevel.o3,
@@ -101,14 +105,32 @@ final class AvifBuild extends LibBuilder {
     logger.info('$_logTag: native build DONE → $os');
   }
 
+  /// The assembler libaom's x86 code is built with: nasm or yasm from PATH,
+  /// or for Android the yasm every NDK ships. Null when there is none.
+  ({String path, bool onPath})? _x86Assembler() {
+    for (final name in const ['nasm', 'yasm']) {
+      final found = which(name, Platform.environment);
+      if (found != name) return (path: found, onPath: true);
+    }
+    if (input.config.code.targetOS != OS.android) return null;
+    final ndk = androidNdk(
+      sdkRoot: defines.androidSdkRoot,
+      ndkRoot: defines.androidNdkRoot,
+    );
+    final yasm = ndk == null ? null : androidNdkTool(ndk, 'yasm');
+    return yasm == null ? null : (path: yasm, onPath: false);
+  }
+
   /// libaom's CPU-specific code is picked from the *host* processor unless
   /// told otherwise, which breaks cross builds (x86_64 on Apple silicon,
-  /// Android). x86 SIMD needs nasm/yasm; without one, use plain C.
+  /// Android). x86 SIMD needs an assembler; without one, use plain C.
+  ///
+  /// Not for the x64 iOS simulator: libaom names the object format of its
+  /// assembly after the system, knows `Darwin` but not `iOS`, and writes ELF
+  /// objects that do not link.
   String _aomTargetCpu() {
-    final hasAsm = [
-      'nasm',
-      'yasm',
-    ].any((e) => which(e, Platform.environment) != e);
+    final hasAsm =
+        input.config.code.targetOS != OS.iOS && _x86Assembler() != null;
     return switch (input.config.code.targetArchitecture) {
       Architecture.arm64 => 'arm64',
       Architecture.x64 when hasAsm => 'x86_64',
@@ -140,6 +162,10 @@ final class AvifBuild extends LibBuilder {
       extraDefs: [
         '-DAOM_TARGET_CPU=$cpu',
         if (which('nasm', Platform.environment) != 'nasm') '-DENABLE_NASM=1',
+        // libaom looks for an assembler on PATH only; the NDK's is not there.
+        if (cpu.startsWith('x86'))
+          if (_x86Assembler() case (:final path, onPath: false))
+            '-DCMAKE_ASM_NASM_COMPILER=$path',
         '-DENABLE_DOCS=0',
         '-DENABLE_EXAMPLES=0',
         '-DENABLE_TESTS=0',

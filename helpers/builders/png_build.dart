@@ -16,7 +16,11 @@ final class PngBuild extends LibBuilder {
     : defines = PngDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final PngDefines defines;
+
+  @override
+  String get assetName => 'src/png/png_kit.dart';
 
   @override
   Future<void> runBuild() async {
@@ -26,9 +30,7 @@ final class PngBuild extends LibBuilder {
     logger.info('$_logTag: downloadUrl ${defines.downloadUrl}');
 
     final packageRootPath = p.fromUri(input.packageRoot);
-    final ws = Directory(
-      p.join(packageRootPath, '.dart_tool', 'native_build', 'libpng'),
-    )..createSync(recursive: true);
+    final ws = workspace('libpng');
 
     // Build zlib first (required dependency for libpng)
     final zlib = await buildZlib(
@@ -82,7 +84,7 @@ final class PngBuild extends LibBuilder {
     // On Windows, use the static CRT (/MT) to match the static libs.
     final cb = CBuilder.library(
       name: '${input.packageName}_png',
-      assetName: 'src/png/png_kit.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'png', 'ik_png.c'),
         p.join('native', 'png', 'ik_png.h'),
@@ -92,10 +94,11 @@ final class PngBuild extends LibBuilder {
       includes: includePaths,
       libraries: isWindows
           ? [pngName, zlibName, 'libucrt', 'libvcruntime']
-          : [pngName, zlibName],
+          // libpng calls frexp, modf and pow for gamma and sCAL.
+          : [pngName, zlibName, if (os == OS.android || os == OS.linux) 'm'],
       libraryDirectories: libraryDirs,
       linkModePreference: LinkModePreference.dynamic,
-      flags: isWindows ? ['/MT'] : [],
+      flags: isWindows ? ['/MT'] : linkFlags,
     );
 
     await cb.run(input: input, output: output, logger: Logger(_logTag));

@@ -9,14 +9,17 @@ LibDefines _defines({
   String? userSha,
   String? pinned = 'pinned',
   String? tarballUri,
+  String version = '1.0.0',
+  int? androidApiLevel,
 }) => LibDefines(
-  version: '1.0.0',
+  version: version,
   source: source,
   defaultUrlBuilder: _defaultUrl,
   enabled: true,
   tarballUri: tarballUri,
   tarballSha256: userSha,
   pinnedSha256: pinned,
+  androidApiLevel: androidApiLevel,
 );
 
 void main() {
@@ -58,6 +61,70 @@ void main() {
         userSha: 'user',
       );
       expect(d.downloadSha256, 'user');
+    });
+  });
+
+  group('isStock', () {
+    final stockSource = LibSource.download(url: _defaultUrl('1.0.0'));
+
+    test('the pinned version from the default URL is stock', () {
+      expect(_defines(source: stockSource).isStock, isTrue);
+    });
+
+    test('repeating the pinned digest changes nothing', () {
+      expect(_defines(source: stockSource, userSha: 'PINNED').isStock, isTrue);
+      expect(
+        _defines(
+          source: LibSource.download(
+            url: _defaultUrl('1.0.0'),
+            sha256: 'pinned',
+          ),
+        ).isStock,
+        isTrue,
+      );
+    });
+
+    test('another digest is another library', () {
+      expect(_defines(source: stockSource, userSha: 'user').isStock, isFalse);
+    });
+
+    test('another version has no pin and is not stock', () {
+      final d = _defines(
+        source: LibSource.download(url: _defaultUrl('2.0.0')),
+        version: '2.0.0',
+        pinned: null,
+      );
+      expect(d.isStock, isFalse);
+    });
+
+    test('a mirror, a local tree and the system library are not stock', () {
+      expect(
+        _defines(
+          source: LibSource.download(url: 'https://mirror.example/x.tar.gz'),
+        ).isStock,
+        isFalse,
+      );
+      expect(
+        _defines(
+          source: LibSource.download(
+            url: 'https://mirror.example/x.tar.gz',
+            sha256: 'pinned',
+          ),
+        ).isStock,
+        isFalse,
+      );
+      expect(
+        _defines(source: LibSource.vendored(path: 'third_party/x')).isStock,
+        isFalse,
+      );
+      expect(_defines(source: const LibSource.system()).isStock, isFalse);
+    });
+
+    test('an Android API level of its own is not stock', () {
+      expect(
+        _defines(source: stockSource, androidApiLevel: 21).isStock,
+        isFalse,
+      );
     });
   });
 

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:code_assets/code_assets.dart';
 import 'package:logging/logging.dart';
 import 'package:native_toolchain_c/native_toolchain_c.dart';
@@ -31,14 +29,17 @@ final class GifBuild extends LibBuilder {
     : defines = GifDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final GifDefines defines;
+
+  @override
+  String get assetName => 'src/gif/gif.dart';
 
   @override
   Future<void> runBuild() async {
     logger.info('$_logTag: giflib ${defines.version} → ${defines.downloadUrl}');
     final root = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(root, '.dart_tool', 'native_build', 'gif'))
-      ..createSync(recursive: true);
+    final ws = workspace('gif');
 
     final srcDir = await stageSources(
       ws: ws,
@@ -50,7 +51,7 @@ final class GifBuild extends LibBuilder {
 
     await CBuilder.library(
       name: '${input.packageName}_gif',
-      assetName: 'src/gif/gif.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'gif', 'ik_gif.c'),
         p.join('native', 'gif', 'ik_gif.h'),
@@ -58,6 +59,7 @@ final class GifBuild extends LibBuilder {
         for (final f in _giflibSources) p.join(srcDir, f),
       ],
       includes: [srcDir, p.join(root, 'native')],
+      flags: linkFlags,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {'NDEBUG': null},
       optimizationLevel: OptimizationLevel.o3,

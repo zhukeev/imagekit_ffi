@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:code_assets/code_assets.dart';
 import 'package:logging/logging.dart';
 import 'package:native_toolchain_c/native_toolchain_c.dart';
@@ -19,15 +17,18 @@ final class TiffBuild extends LibBuilder {
     : defines = TiffDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final TiffDefines defines;
+
+  @override
+  String get assetName => 'src/tiff/tiff.dart';
 
   @override
   Future<void> runBuild() async {
     final os = input.config.code.targetOS;
     logger.info('$_logTag: libtiff ${defines.version} → $os');
     final root = p.fromUri(input.packageRoot);
-    final ws = Directory(p.join(root, '.dart_tool', 'native_build', 'tiff'))
-      ..createSync(recursive: true);
+    final ws = workspace('tiff');
 
     final zlib = await buildZlib(
       ws,
@@ -87,7 +88,7 @@ final class TiffBuild extends LibBuilder {
     final isWindows = os == OS.windows;
     await CBuilder.library(
       name: '${input.packageName}_tiff',
-      assetName: 'src/tiff/tiff.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'tiff', 'ik_tiff.c'),
         p.join('native', 'tiff', 'ik_tiff.h'),
@@ -100,6 +101,7 @@ final class TiffBuild extends LibBuilder {
         if (os == OS.android || os == OS.linux) 'm',
       ],
       libraryDirectories: [libDir, zlib.libDir],
+      flags: linkFlags,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {'NDEBUG': null},
       optimizationLevel: OptimizationLevel.o3,

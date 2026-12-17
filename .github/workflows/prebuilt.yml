@@ -1,0 +1,219 @@
+# Builds the ready-made native libraries the build hook downloads, and checks
+# that apps build and run with them on machines without CMake and Ninja.
+#
+# On a pull request that changes what the libraries are built from, it only
+# builds and checks. Run by hand with "publish" on, it also creates the
+# GitHub release `native-<first 12 digits of the sources digest>` with the
+# files, SHA256SUMS and a provenance attestation, and leaves the manifest
+# (helpers/prebuilt_manifest.g.dart) as the artifact "manifest" to commit.
+name: Prebuilt libraries
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create the GitHub release
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - native/**
+      - helpers/builders/**
+      - helpers/defines/**
+      - helpers/prebuilt.dart
+      - helpers/download.dart
+      - hook/**
+      - tool/prebuilt_build.dart
+      - tool/prebuilt_manifest.dart
+      - tool/consumer_check.dart
+      - .github/workflows/prebuilt.yml
+
+concurrency:
+  group: prebuilt-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    # The Apple job builds five targets.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: android-arm64, args: android arm64, os: ubuntu-latest }
+          - { target: android-arm, args: android arm, os: ubuntu-latest }
+          - { target: android-x64, args: android x64, os: ubuntu-latest }
+          # One job for the five Apple targets, one after another: GitHub
+          # runs at most five macOS jobs of an account at a time.
+          - { target: apple, args: 'ios arm64; ios arm64 sim; ios x64 sim; macos arm64; macos x64', os: macos-latest }
+          # An old glibc, so that the libraries load on old distributions:
+          # 2.34, the oldest the Dart SDK for arm64 runs on.
+          - { target: linux-x64, args: linux x64, os: ubuntu-latest, container: 'quay.io/almalinuxorg/almalinux:9' }
+          - { target: linux-arm64, args: linux arm64, os: ubuntu-24.04-arm, container: 'quay.io/almalinuxorg/almalinux:9' }
+          - { target: windows-x64, args: windows x64, os: windows-latest }
+    steps:
+      - name: Install build tools (AlmaLinux)
+        if: matrix.container != ''
+        run: |
+          dnf install -y epel-release dnf-plugins-core
+          dnf config-manager --set-enabled crb
+          dnf install -y git unzip which findutils binutils gcc-c++ clang llvm cmake ninja-build nasm
+      - uses: actions/checkout@v4
+      - name: Install build tools (Ubuntu)
+        if: runner.os == 'Linux' && matrix.container == ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja nasm
+      - name: Install build tools (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install ninja nasm -y
+          echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+
+      # The runner carries several NDKs. The CMake builds take the one these
+      # variables name; pin the newest.
+      - name: Select the Android NDK
+        if: startsWith(matrix.target, 'android-')
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: dart pub get
+      # `args` holds one target, or several separated by ";".
+      - name: Build
+        shell: bash
+        run: |
+          IFS=';' read -ra targets <<< '${{ matrix.args }}'
+          for target in "${targets[@]}"; do
+            dart run tool/prebuilt_build.dart $target --out prebuilt
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prebuilt-${{ matrix.target }}
+          path: prebuilt/
+          if-no-files-found: error
+
+  # An app on each desktop system, and on an Android emulator and an iOS
+  # simulator, built with the files above served from this machine.
+  check:
+    name: App (${{ matrix.name }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: ubuntu-latest }
+          - { name: android, os: ubuntu-latest }
+          - { name: macos and ios, os: macos-latest }
+          - { name: windows, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: prebuilt-*
+          path: prebuilt
+          merge-multiple: true
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: dart pub get
+
+      - name: Linux
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake clang libgtk-3-dev
+          # Without CMake and Ninja: the Dart app.
+          dart run tool/consumer_check.dart --prebuilt-dir prebuilt --no-tools
+          # A Flutter app for Linux is itself built with CMake.
+          dart run tool/consumer_check.dart --prebuilt-dir prebuilt --flutter linux
+
+      - name: Enable KVM for the emulator
+        if: matrix.name == 'android'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android emulator
+        if: matrix.name == 'android'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: dart run tool/consumer_check.dart --prebuilt-dir prebuilt --no-tools --flutter apk --device emulator-5554
+
+      - name: macOS and iOS simulator
+        if: matrix.name == 'macos and ios'
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -I -c "
+          import json, sys
+          runtimes = json.load(sys.stdin)['devices']
+          ios = sorted(k for k in runtimes if 'iOS' in k)
+          phones = [d for d in runtimes[ios[-1]] if d['name'].startswith('iPhone')]
+          print(phones[0]['udid'])")
+          xcrun simctl boot "$device"
+          dart run tool/consumer_check.dart --prebuilt-dir prebuilt --no-tools --flutter macos --flutter ios --device "$device"
+
+      - name: Windows
+        if: matrix.name == 'windows'
+        # On another drive than the checkout, as the pub cache can be.
+        run: dart run tool/consumer_check.dart --prebuilt-dir prebuilt --no-tools --flutter windows --work C:\imagekit_consumer
+
+  release:
+    name: Release
+    needs: [build, check]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: dart pub get
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: prebuilt-*
+          path: prebuilt
+          merge-multiple: true
+      - name: Write the manifest
+        run: dart run tool/prebuilt_manifest.dart --dir prebuilt --out prebuilt_manifest.g.dart
+      - name: Checksums
+        working-directory: prebuilt
+        run: sha256sum -- * > SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: prebuilt/*
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          digest=$(dart run tool/native_digest.dart)
+          tag="native-${digest:0:12}"
+          grep -q "release: '$tag'" prebuilt_manifest.g.dart
+          gh release create "$tag" prebuilt/* \
+            --target "$GITHUB_SHA" \
+            --title "Native libraries $tag" \
+            --notes "Ready-made native libraries built from sources digest $digest at $GITHUB_SHA. The package downloads them by the SHA-256 in helpers/prebuilt_manifest.g.dart."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manifest
+          path: prebuilt_manifest.g.dart

@@ -3,10 +3,12 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:code_assets/code_assets.dart';
-import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
+
+import '../defines/defines.dart';
+import '../download.dart';
 
 /// Paths of a CMake install produced by the `build*Static` helpers.
 ///
@@ -27,8 +29,42 @@ abstract class LibBuilder {
   final BuildOutputBuilder output;
   final Logger logger;
 
+  /// What user_defines say about this library.
+  LibDefines get defines;
+
+  /// The Dart library holding the `@Native` bindings the built library is
+  /// bundled for, such as `src/png/png_kit.dart`.
+  String get assetName;
+
+  /// Why this library is built from source and not downloaded ready-made,
+  /// in a few words. Repeated in the error when the tools are missing.
+  String? whySource;
+
   /// Entry point to perform the build. Subclasses implement details.
   Future<void> runBuild();
+
+  /// Linker flags every glue library gets: see [noUndefinedFlags].
+  List<String> get linkFlags => noUndefinedFlags(input.config.code.targetOS);
+
+  /// The directory for [key]'s third-party sources, CMake build trees and
+  /// installs.
+  ///
+  /// It belongs to this hook and sits inside the app that is being built
+  /// ([HookInput.outputDirectoryShared]), so `flutter clean` empties it. The
+  /// package root is never written to: in an app it is the pub cache, which
+  /// every app on the machine shares and which is read-only on some.
+  ///
+  /// `build_dir` in the package's user_defines names another directory, for
+  /// builds that should outlive `flutter clean` or be shared between apps.
+  Directory workspace(String key) {
+    final custom = input.userDefines.path('build_dir');
+    final root = custom != null
+        ? p.fromUri(custom)
+        // A short name: CMake trees are deep, and Windows stops at 260
+        // characters.
+        : p.join(p.fromUri(input.outputDirectoryShared), 'nb');
+    return Directory(p.join(root, key))..createSync(recursive: true);
+  }
 
   /* ------------------------------ FS helpers ------------------------------ */
 
@@ -47,39 +83,25 @@ abstract class LibBuilder {
 
   /* ---------------------------- Networking/IO ----------------------------- */
 
-  static String _sha256Of(File f) =>
-      sha256.convert(f.readAsBytesSync()).toString();
+  static String _sha256Of(File f) => sha256OfFile(f);
 
-  /// Downloads [url] into [dst]. When [expectedSha256] is given the file is
-  /// verified and deleted on mismatch.
+  /// Downloads [url] into [dst]. With [expectedSha256] the file is verified,
+  /// and nothing is left at [dst] when the digest differs.
   Future<File> downloadTo(File dst, Uri url, {String? expectedSha256}) async {
     logger.info('Downloading $url → ${dst.path}');
-    dst.parent.createSync(recursive: true);
-    final client = HttpClient();
     try {
-      final req = await client.getUrl(url);
-      final res = await req.close();
-      if (res.statusCode != 200) {
-        // Drain so the connection is released before we bail out.
-        await res.drain<void>();
-        throw StateError('Failed to download $url (HTTP ${res.statusCode}).');
-      }
-      final sink = dst.openWrite();
-      await res.pipe(sink);
-    } finally {
-      client.close(force: true);
+      await downloadFile(
+        url,
+        dst,
+        expectedSha256: expectedSha256,
+        log: logger.info,
+      );
+    } on DigestMismatch catch (e) {
+      throw BuildError(message: '$e');
+    } on DownloadFailed catch (e) {
+      throw InfraError(message: '$e');
     }
-
     if (expectedSha256 != null && expectedSha256.isNotEmpty) {
-      final actual = _sha256Of(dst);
-      if (actual.toLowerCase() != expectedSha256.toLowerCase()) {
-        try {
-          await dst.delete();
-        } catch (_) {}
-        throw StateError(
-          'SHA-256 mismatch for $url\n  expected: $expectedSha256\n  actual:   $actual',
-        );
-      }
       logger.info('SHA-256 verified for ${dst.path}');
     }
     return dst;
@@ -198,6 +220,7 @@ abstract class LibBuilder {
   /// environment (it is expected to come from [getVsEnvironment] or
   /// [Platform.environment]), avoiding duplicate `Path`/`PATH` keys on Windows.
   Future<void> cmake(List<String> args, {Map<String, String>? env}) async {
+    requireBuildTools(env ?? Platform.environment);
     logger.info('> cmake ${args.join(' ')}');
 
     final r = await Process.run(
@@ -478,14 +501,62 @@ abstract class LibBuilder {
 
   /// Resolve [exe] against the `PATH` of [env] (Process.run on Windows only
   /// searches the parent process PATH).
+  ///
+  /// Returns [exe] unchanged when it is not found. On Windows a name without
+  /// an extension also matches `.exe`, `.cmd` and `.bat`.
   String which(String exe, Map<String, String> env) {
-    final path = env['PATH'] ?? '';
+    final pathKey = env.keys.firstWhere(
+      (k) => k.toUpperCase() == 'PATH',
+      orElse: () => 'PATH',
+    );
+    final path = env[pathKey] ?? '';
+    final names = Platform.isWindows && p.extension(exe).isEmpty
+        ? ['$exe.exe', '$exe.cmd', '$exe.bat', exe]
+        : [exe];
     for (final dir in path.split(Platform.isWindows ? ';' : ':')) {
       if (dir.isEmpty) continue;
-      final candidate = p.join(dir, exe);
-      if (File(candidate).existsSync()) return candidate;
+      for (final name in names) {
+        final candidate = p.join(dir, name);
+        if (File(candidate).existsSync()) return candidate;
+      }
     }
     return exe;
+  }
+
+  static bool _buildToolsFound = false;
+
+  /// Throws a [BuildError] that says what to install when `cmake` or `ninja`
+  /// is not on the `PATH` of [env]. Every third-party library is configured
+  /// by CMake and built by Ninja, on every platform; without this check the
+  /// failure is a `ProcessException` that names neither tool's remedy.
+  void requireBuildTools(Map<String, String> env) {
+    if (_buildToolsFound) return;
+    final missing = [
+      for (final tool in const ['cmake', 'ninja'])
+        if (which(tool, env) == tool) tool,
+    ];
+    if (missing.isEmpty) {
+      _buildToolsFound = true;
+      return;
+    }
+    final install = switch (Platform.operatingSystem) {
+      'macos' => 'brew install ${missing.join(' ')}',
+      'linux' =>
+        'sudo apt-get install '
+            '${missing.map((t) => t == 'ninja' ? 'ninja-build' : t).join(' ')}',
+      'windows' =>
+        'winget install '
+            '${missing.map((t) => t == 'cmake' ? 'Kitware.CMake' : 'Ninja-build.Ninja').join(' ')}',
+      _ => 'install ${missing.join(' and ')}',
+    };
+    final why = whySource == null ? '' : ' ($whySource)';
+    throw BuildError(
+      message:
+          '${input.packageName} builds this native library from source$why '
+          'and did not find ${missing.join(' and ')} on PATH.\n'
+          '  To install: $install\n'
+          'Then run the build again.',
+    );
   }
 
   Future<String> runAndRead(
@@ -692,6 +763,8 @@ abstract class LibBuilder {
       '-DENABLE_STATIC=ON',
       '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
       '-DCMAKE_INSTALL_PREFIX=${install.path}',
+      // Fedora, RHEL and openSUSE install to lib64 by default.
+      '-DCMAKE_INSTALL_LIBDIR=lib',
       '-DCMAKE_C_FLAGS=-fPIC',
       '-DCMAKE_CXX_FLAGS=-fPIC',
       ...extraDefs,
@@ -836,6 +909,37 @@ abstract class LibBuilder {
     };
   }
 
+  /// The root of the Android NDK the third-party libraries are built with,
+  /// or null when none is found. [sdkRoot] and [ndkRoot] are what
+  /// user_defines say, if anything.
+  String? androidNdk({String? sdkRoot, String? ndkRoot}) {
+    final cc = input.config.code.cCompiler;
+    return resolveAndroidPaths(
+      definesSdkRoot: sdkRoot,
+      definesNdkRoot: ndkRoot,
+      androidProjectDir: Directory(
+        p.join(p.fromUri(input.packageRoot), 'android'),
+      ),
+      ccPath: cc == null ? null : p.fromUri(cc.compiler),
+      arPath: cc == null ? null : p.fromUri(cc.archiver),
+      ldPath: cc == null ? null : p.fromUri(cc.linker),
+    ).ndkRoot;
+  }
+
+  /// A program of the NDK's LLVM toolchain, such as `yasm`, or null when
+  /// the NDK at [ndk] does not have it.
+  String? androidNdkTool(String ndk, String name) {
+    final hosts = Directory(p.join(ndk, 'toolchains', 'llvm', 'prebuilt'));
+    if (!hosts.existsSync()) return null;
+    for (final host in hosts.listSync().whereType<Directory>()) {
+      for (final exe in [name, '$name.exe']) {
+        final tool = File(p.join(host.path, 'bin', exe));
+        if (tool.existsSync()) return tool.path;
+      }
+    }
+    return null;
+  }
+
   /// [apiLevel] null → the hook's `targetNdkApi` (the app's minSdk).
   Future<InstallPaths> buildAndroidStatic({
     required String srcDir,
@@ -846,30 +950,14 @@ abstract class LibBuilder {
     int? apiLevel,
     List<String> extraDefs = const [],
   }) async {
-    final cc = input.config.code.cCompiler;
-    final ccPath = cc == null ? null : p.fromUri(cc.compiler);
-    final arPath = cc == null ? null : p.fromUri(cc.archiver);
-    final ldPath = cc == null ? null : p.fromUri(cc.linker);
-
-    final packageRootPath = p.fromUri(input.packageRoot);
-    final android = resolveAndroidPaths(
-      definesSdkRoot: androidSdkRoot,
-      definesNdkRoot: androidNdkRoot,
-      androidProjectDir: Directory(p.join(packageRootPath, 'android')),
-      ccPath: ccPath,
-      arPath: arPath,
-      ldPath: ldPath,
-    );
-
-    if (android.ndkRoot == null) {
+    final ndk = androidNdk(sdkRoot: androidSdkRoot, ndkRoot: androidNdkRoot);
+    if (ndk == null) {
       throw StateError(
         'Android NDK not found. Set hooks.user_defines.<lib>.android.ndk_root '
         'or export ANDROID_NDK_HOME / ANDROID_NDK_ROOT, or install side-by-side '
         'NDK under ANDROID_SDK_ROOT/ndk/.',
       );
     }
-
-    final ndk = android.ndkRoot!;
 
     final abi = abiForAndroid(input.config.code.targetArchitecture);
     final api = apiLevel ?? input.config.code.android.targetNdkApi;
@@ -1045,3 +1133,9 @@ AndroidPaths resolveAndroidPaths({
 /// `major.minor[.patch]` for CMake's `CMAKE_OSX_DEPLOYMENT_TARGET`.
 String _appleVersion(AppleVersion v) =>
     v.patch == 0 ? '${v.major}.${v.minor}' : '${v.major}.${v.minor}.${v.patch}';
+
+/// On Android a symbol that no library the glue names provides is not an
+/// error at link time: `dlopen` fails on the device ("cannot locate
+/// symbol"). `--no-undefined` makes the link fail instead.
+List<String> noUndefinedFlags(OS os) =>
+    os == OS.android ? const ['-Wl,--no-undefined'] : const [];

@@ -108,6 +108,20 @@ class LibDefines {
     return null;
   }
 
+  /// Whether the library is built from exactly what this package pins: the
+  /// default version, from the default URL, with the built-in digest, for
+  /// the Android API level of the app.
+  ///
+  /// Only then is a ready-made library the same thing as a source build. A
+  /// `version`, `source`, `tarball_uri`, `sha256` or `android.api_level` in
+  /// user_defines asks for something else, and gets a source build.
+  bool get isStock =>
+      source is _LibDownload &&
+      pinnedSha256 != null &&
+      downloadUrl == defaultUrlBuilder(version) &&
+      downloadSha256?.toLowerCase() == pinnedSha256 &&
+      androidApiLevel == null;
+
   /// Builds the default source: a download of [tarballUri] or the default
   /// upstream URL, unless a `source` map is provided.
   static LibSource sourceFrom(

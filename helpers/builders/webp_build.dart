@@ -15,7 +15,11 @@ final class WebpBuild extends LibBuilder {
     : defines = WebpDefines.fromHooks(input),
       super(logTag: _logTag);
 
+  @override
   final WebpDefines defines;
+
+  @override
+  String get assetName => 'src/webp/webp.dart';
 
   @override
   Future<void> runBuild() async {
@@ -25,9 +29,7 @@ final class WebpBuild extends LibBuilder {
     logger.info('$_logTag: downloadUrl ${defines.downloadUrl}');
 
     final packageRootPath = p.fromUri(input.packageRoot);
-    final ws = Directory(
-      p.join(packageRootPath, '.dart_tool', 'native_build', 'webp'),
-    )..createSync(recursive: true);
+    final ws = workspace('webp');
 
     final srcDir = await stageSources(
       ws: ws,
@@ -177,7 +179,7 @@ final class WebpBuild extends LibBuilder {
     final os = input.config.code.targetOS;
     final cb = CBuilder.library(
       name: '${input.packageName}_webp',
-      assetName: 'src/webp/webp.dart',
+      assetName: assetName,
       sources: [
         p.join('native', 'webp', 'ik_webp.c'),
         p.join('native', 'webp', 'ik_webp_anim.c'),
@@ -196,6 +198,7 @@ final class WebpBuild extends LibBuilder {
         if (os == OS.android || os == OS.linux) 'm',
       ],
       libraryDirectories: [libDir],
+      flags: linkFlags,
       linkModePreference: LinkModePreference.dynamic,
       defines: const {'NDEBUG': null},
     );
