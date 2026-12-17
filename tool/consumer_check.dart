@@ -666,7 +666,8 @@ ${_userDefines()}''');
     if (create.exitCode != 0) _fail('flutter create');
 
     final pubspec = File(p.join(app.path, 'pubspec.yaml'));
-    var text = pubspec.readAsStringSync();
+    // Windows line endings, on Windows.
+    var text = pubspec.readAsStringSync().replaceAll('\r\n', '\n');
     if (!text.contains('\ndependencies:\n') ||
         !text.contains('\ndev_dependencies:\n')) {
       _fail('the pubspec of flutter create has another shape than expected');
